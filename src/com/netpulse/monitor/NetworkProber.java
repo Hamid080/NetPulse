@@ -1,0 +1,610 @@
+package com.netpulse.monitor;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.regex.Pattern;
+
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+import java.util.Collections;
+
+public final class NetworkProber {
+
+    private static final int TCP_TIMEOUT_MS = 2500;
+    private static final int REAL_TIMEOUT_MS = 4000;
+    private static final int WINDOW_SIZE = 20;
+
+    private static final Pattern IPV4_PATTERN = Pattern.compile(
+            "^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$"
+    );
+
+    public static final class ParsedTarget {
+        public final String rawInput;
+        public final String host;
+        public final int port;
+        public final String path;
+        public final boolean useTls;
+        public final boolean isIpLiteral;
+
+        public ParsedTarget(String rawInput, String host, int port, String path, boolean useTls, boolean isIpLiteral) {
+            this.rawInput = rawInput;
+            this.host = host;
+            this.port = port;
+            this.path = path;
+            this.useTls = useTls;
+            this.isIpLiteral = isIpLiteral;
+        }
+
+        public String display() {
+            return host + ":" + port;
+        }
+    }
+
+    private static final class Sample {
+        final boolean overallSuccess;
+        final int tcpMs;
+        final int realMs;
+
+        Sample(boolean overallSuccess, int tcpMs, int realMs) {
+            this.overallSuccess = overallSuccess;
+            this.tcpMs = tcpMs;
+            this.realMs = realMs;
+        }
+    }
+
+    private final Deque<Sample> window = new ArrayDeque<>();
+    private String lastTargetKey = "";
+
+    public synchronized void resetWindow() {
+        window.clear();
+    }
+
+    public static ParsedTarget parseTarget(String input) {
+        String s = input == null ? "" : input.trim();
+        if (s.isEmpty()) s = "cp.cloudflare.com:443";
+
+        boolean explicitHttp = false;
+        boolean explicitHttps = false;
+        if (s.startsWith("https://")) {
+            explicitHttps = true;
+            s = s.substring(8);
+        } else if (s.startsWith("http://")) {
+            explicitHttp = true;
+            s = s.substring(7);
+        }
+
+        String path = "";
+        int slashIdx = s.indexOf('/');
+        if (slashIdx >= 0) {
+            path = s.substring(slashIdx);
+            s = s.substring(0, slashIdx);
+        }
+
+        String host = s;
+        int port = explicitHttp ? 80 : 443;
+
+        // Handle IPv6 [addr]:port or host:port
+        if (s.startsWith("[")) {
+            int close = s.indexOf(']');
+            if (close > 0) {
+                host = s.substring(1, close);
+                if (close + 2 <= s.length() && s.charAt(close + 1) == ':') {
+                    port = parsePort(s.substring(close + 2), port);
+                }
+            }
+        } else {
+            int colon = s.lastIndexOf(':');
+            if (colon > 0 && s.indexOf(':') == colon) {
+                host = s.substring(0, colon);
+                port = parsePort(s.substring(colon + 1), port);
+            }
+        }
+
+        host = host.trim();
+        if (host.isEmpty()) host = "cp.cloudflare.com";
+
+        boolean isIp = IPV4_PATTERN.matcher(host).matches() || host.contains(":");
+        boolean useTls = explicitHttps || (!explicitHttp && port != 80);
+
+        if (path.isEmpty()) {
+            String lower = host.toLowerCase();
+            if (lower.equals("cp.cloudflare.com") || lower.equals("www.gstatic.com")
+                    || lower.equals("connectivitycheck.gstatic.com") || lower.equals("clients3.google.com")) {
+                path = "/generate_204";
+            } else if (lower.equals("1.1.1.1") || lower.equals("1.0.0.1")) {
+                path = "/cdn-cgi/trace";
+            } else {
+                path = "/";
+            }
+        }
+
+        return new ParsedTarget(input, host, port, path, useTls, isIp);
+    }
+
+    private static int parsePort(String p, int fallback) {
+        try {
+            int v = Integer.parseInt(p.trim());
+            if (v >= 1 && v <= 65535) return v;
+        } catch (Exception ignored) {}
+        return fallback;
+    }
+
+    public static boolean isIranPoisonedIp(String ip, boolean isIpLiteral) {
+        if (isIpLiteral || ip == null) return false;
+        // Known Iranian DNS hijacking / sinkhole IPs for blocked international domains
+        return ip.startsWith("10.10.34.")
+                || ip.equals("0.0.0.0")
+                || ip.equals("127.0.0.1")
+                || ip.equals("::1");
+    }
+
+    public static String detectTransport(Context ctx) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return "Unknown";
+            Network active = cm.getActiveNetwork();
+            if (active == null) return "No Network";
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            if (caps == null) return "No Network";
+
+            boolean vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+            boolean wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            boolean cell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+            boolean eth = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+
+            // When VPN is active, underlying transport may not always be set on active network caps;
+            // scan all networks to find Wi-Fi / Mobile behind VPN.
+            if (vpn && !wifi && !cell && !eth) {
+                Network[] all = cm.getAllNetworks();
+                for (Network n : all) {
+                    NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                    if (nc == null) continue;
+                    if (nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) wifi = true;
+                    if (nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) cell = true;
+                    if (nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) eth = true;
+                }
+            }
+
+            String base = wifi ? "Wi-Fi" : (cell ? "Mobile" : (eth ? "Ethernet" : "Net"));
+            return vpn ? ("VPN + " + base) : base;
+        } catch (Exception e) {
+            return "Unknown";
+        }
+    }
+
+    public ProbeResult probe(Context ctx, String targetInput, String mode, long rxBps, long txBps) {
+        ParsedTarget target = parseTarget(targetInput);
+        String key = target.display() + "|" + mode;
+        synchronized (this) {
+            if (!key.equals(lastTargetKey)) {
+                window.clear();
+                lastTargetKey = key;
+            }
+        }
+
+        String transport = detectTransport(ctx);
+        boolean doReal = Prefs.MODE_FULL_HTTPS.equals(mode);
+
+        // 1. DNS Resolution
+        int dnsMs = -1;
+        String resolvedIp = "";
+        InetAddress addr = null;
+        String errorDetail = "";
+
+        try {
+            long t0 = System.nanoTime();
+            addr = InetAddress.getByName(target.host);
+            long t1 = System.nanoTime();
+            resolvedIp = addr.getHostAddress();
+            dnsMs = target.isIpLiteral ? 0 : (int) Math.max(1, (t1 - t0) / 1_000_000L);
+        } catch (Exception e) {
+            errorDetail = "DNS failed: " + shortMsg(e);
+        }
+
+        boolean dnsPoisoned = isIranPoisonedIp(resolvedIp, target.isIpLiteral);
+
+        // 2. TCPing (real TCP SYN -> SYN-ACK handshake)
+        boolean tcpOk = false;
+        int tcpMs = -1;
+        if (addr != null && !dnsPoisoned) {
+            Socket sock = null;
+            try {
+                sock = new Socket();
+                sock.setTcpNoDelay(true);
+                long t0 = System.nanoTime();
+                sock.connect(new InetSocketAddress(addr, target.port), TCP_TIMEOUT_MS);
+                long t1 = System.nanoTime();
+                tcpMs = (int) Math.max(1, (t1 - t0) / 1_000_000L);
+                tcpOk = true;
+            } catch (Exception e) {
+                errorDetail = "TCPing: " + shortMsg(e);
+            } finally {
+                closeQuietly(sock);
+            }
+        } else if (dnsPoisoned) {
+            errorDetail = "DNS poisoned (" + resolvedIp + ")";
+        }
+
+        // 3. Real Delay (fresh TCP + TLS handshake + HTTP TTFB)
+        boolean realOk = false;
+        int realMs = -1;
+        int httpStatus = 0;
+
+        if (doReal && addr != null && !dnsPoisoned) {
+            Socket raw = null;
+            SSLSocket ssl = null;
+            try {
+                long t0 = System.nanoTime();
+                raw = new Socket();
+                raw.setTcpNoDelay(true);
+                raw.setSoTimeout(REAL_TIMEOUT_MS);
+                raw.connect(new InetSocketAddress(addr, target.port), TCP_TIMEOUT_MS);
+
+                Socket activeSock = raw;
+                if (target.useTls) {
+                    SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+                    ssl = (SSLSocket) factory.createSocket(raw, target.host, target.port, true);
+                    ssl.setSoTimeout(REAL_TIMEOUT_MS);
+                    if (!target.isIpLiteral) {
+                        try {
+                            SSLParameters params = ssl.getSSLParameters();
+                            params.setServerNames(Collections.singletonList(new SNIHostName(target.host)));
+                            ssl.setSSLParameters(params);
+                        } catch (Exception ignored) {}
+                    }
+                    ssl.startHandshake();
+                    activeSock = ssl;
+                }
+
+                OutputStream out = activeSock.getOutputStream();
+                String req = "HEAD " + target.path + " HTTP/1.1\r\n"
+                        + "Host: " + target.host + "\r\n"
+                        + "User-Agent: NetPulse/1.0\r\n"
+                        + "Connection: close\r\n\r\n";
+                out.write(req.getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+
+                BufferedReader br = new BufferedReader(new InputStreamReader(activeSock.getInputStream(), StandardCharsets.US_ASCII));
+                String statusLine = br.readLine();
+                long t1 = System.nanoTime();
+
+                if (statusLine != null && statusLine.startsWith("HTTP/")) {
+                    realMs = (int) Math.max(1, (t1 - t0) / 1_000_000L);
+                    httpStatus = parseHttpStatus(statusLine);
+                    // Any valid HTTP status from the real remote server proves TLS+HTTP passed through
+                    realOk = httpStatus >= 100 && httpStatus < 600;
+                } else {
+                    errorDetail = "Empty HTTP response (possible DPI reset)";
+                }
+            } catch (Exception e) {
+                errorDetail = "RealDelay: " + shortMsg(e);
+            } finally {
+                closeQuietly(ssl);
+                closeQuietly(raw);
+            }
+        }
+
+        boolean overallSuccess = doReal ? (tcpOk && realOk && !dnsPoisoned) : (tcpOk && !dnsPoisoned);
+
+        // Update rolling window and compute stats
+        int jitterMs;
+        int tcpJitterMs;
+        int lossPercent;
+        int avgTcpMs;
+        int minTcpMs;
+        int maxTcpMs;
+        int avgRealMs;
+
+        synchronized (this) {
+            window.addLast(new Sample(overallSuccess, tcpOk ? tcpMs : -1, realOk ? realMs : -1));
+            while (window.size() > WINDOW_SIZE) {
+                window.removeFirst();
+            }
+
+            int total = window.size();
+            int fails = 0;
+
+            int tcpCount = 0, tcpSum = 0, tMin = Integer.MAX_VALUE, tMax = 0;
+            int prevTcp = -1, tcpDiffSum = 0, tcpDiffCount = 0;
+
+            int realCount = 0, realSum = 0;
+            int prevReal = -1, realDiffSum = 0, realDiffCount = 0;
+
+            for (Sample s : window) {
+                if (!s.overallSuccess) fails++;
+                if (s.tcpMs > 0) {
+                    tcpCount++;
+                    tcpSum += s.tcpMs;
+                    if (s.tcpMs < tMin) tMin = s.tcpMs;
+                    if (s.tcpMs > tMax) tMax = s.tcpMs;
+                    if (prevTcp > 0) {
+                        tcpDiffSum += Math.abs(s.tcpMs - prevTcp);
+                        tcpDiffCount++;
+                    }
+                    prevTcp = s.tcpMs;
+                }
+                if (s.realMs > 0) {
+                    realCount++;
+                    realSum += s.realMs;
+                    if (prevReal > 0) {
+                        realDiffSum += Math.abs(s.realMs - prevReal);
+                        realDiffCount++;
+                    }
+                    prevReal = s.realMs;
+                }
+            }
+
+            lossPercent = total == 0 ? 0 : Math.round((fails * 100f) / total);
+            avgTcpMs = tcpCount == 0 ? -1 : Math.round((float) tcpSum / tcpCount);
+            minTcpMs = tcpCount == 0 ? -1 : tMin;
+            maxTcpMs = tcpCount == 0 ? -1 : tMax;
+            avgRealMs = realCount == 0 ? -1 : Math.round((float) realSum / realCount);
+            tcpJitterMs = tcpDiffCount == 0 ? 0 : Math.round((float) tcpDiffSum / tcpDiffCount);
+            int realJitterMs = realDiffCount == 0 ? 0 : Math.round((float) realDiffSum / realDiffCount);
+            jitterMs = (doReal && realDiffCount > 0) ? realJitterMs : tcpJitterMs;
+        }
+
+        // Compute Quality Score (0..100) and Internet Status
+        int score;
+        String grade;
+        String netStatus;
+
+        if ("No Network".equals(transport)) {
+            score = 0;
+            grade = "OFFLINE";
+            netStatus = "OFFLINE";
+        } else if (dnsPoisoned) {
+            score = 5;
+            grade = "INTRANET";
+            netStatus = "DNS POISONED";
+        } else if (doReal && tcpOk && !realOk) {
+            // Classic Iran condition: TCP port open / intercepted, but TLS/HTTPS blocked or stalled!
+            score = 15;
+            grade = "INTRANET";
+            netStatus = "INTRANET / DPI";
+        } else if (!overallSuccess && lossPercent >= 100) {
+            score = 0;
+            grade = "OFFLINE";
+            netStatus = "OFFLINE";
+        } else {
+            double s = 100.0;
+
+            // 1. Latency penalty (prefer Real Delay in full mode, else TCPing)
+            int primaryMs = (doReal && realMs > 0) ? realMs : (tcpMs > 0 ? tcpMs : (avgRealMs > 0 ? avgRealMs : avgTcpMs));
+            if (primaryMs < 0) {
+                s -= 50.0;
+            } else if (doReal) {
+                // For HTTPS Real Delay (TCP+TLS+TTFB): <=220ms ideal, 220..1500ms scales down
+                if (primaryMs > 220) {
+                    s -= Math.min(45.0, (primaryMs - 220) / 28.0);
+                }
+            } else {
+                // For TCPing only: <=90ms ideal, 90..800ms scales down
+                if (primaryMs > 90) {
+                    s -= Math.min(45.0, (primaryMs - 90) / 16.0);
+                }
+            }
+
+            // 2. Jitter penalty: <=15ms ideal, up to 25 pts
+            if (jitterMs > 15) {
+                s -= Math.min(25.0, (jitterMs - 15) / 8.0);
+            }
+
+            // 3. Packet/probe loss penalty: 2.2 pts per 1% loss
+            s -= Math.min(60.0, lossPercent * 2.2);
+
+            // 4. Current probe failed penalty
+            if (!overallSuccess) {
+                s -= 20.0;
+            }
+
+            // 5. Severe TCP-vs-Real gap (throttling / heavy DPI inspection)
+            if (doReal && tcpMs > 0 && realMs > 0 && realMs > (tcpMs * 5 + 400)) {
+                s -= 10.0;
+            }
+
+            score = (int) Math.max(0, Math.min(100, Math.round(s)));
+
+            if (score >= 82) {
+                grade = "EXCELLENT";
+                netStatus = "REAL INTERNET";
+            } else if (score >= 65) {
+                grade = "GOOD";
+                netStatus = "REAL INTERNET";
+            } else if (score >= 42) {
+                grade = "FAIR";
+                netStatus = lossPercent >= 15 ? "HIGH LOSS" : "DEGRADED";
+            } else if (score > 0) {
+                grade = "POOR";
+                netStatus = lossPercent >= 30 ? "HIGH LOSS" : "DEGRADED";
+            } else {
+                grade = "OFFLINE";
+                netStatus = "OFFLINE";
+            }
+        }
+
+        return new ProbeResult(
+                target.display(),
+                resolvedIp,
+                dnsPoisoned,
+                tcpOk,
+                tcpMs,
+                doReal,
+                realOk,
+                realMs,
+                dnsMs,
+                httpStatus,
+                jitterMs,
+                tcpJitterMs,
+                lossPercent,
+                avgTcpMs,
+                minTcpMs,
+                maxTcpMs,
+                avgRealMs,
+                rxBps,
+                txBps,
+                score,
+                grade,
+                netStatus,
+                transport,
+                errorDetail,
+                System.currentTimeMillis()
+        );
+    }
+
+    public static String checkPublicIpAndVpn() {
+        // First try Mullvad's JSON endpoint (great for Mullvad users, works for any ISP/VPN too)
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL("https://am.i.mullvad.net/json").openConnection();
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(4500);
+            conn.setRequestProperty("User-Agent", "NetPulse/1.0");
+            if (conn.getResponseCode() == 200) {
+                String body = readAll(conn.getInputStream());
+                String ip = extractJsonString(body, "ip");
+                String country = extractJsonString(body, "country");
+                String city = extractJsonString(body, "city");
+                String org = extractJsonString(body, "organization");
+                boolean isMullvad = body.contains("\"mullvad_exit_ip\":true") || body.contains("\"mullvad_exit_ip\": true");
+                StringBuilder sb = new StringBuilder();
+                sb.append("IP: ").append(ip.isEmpty() ? "?" : ip);
+                if (!country.isEmpty()) {
+                    sb.append(" (").append(country);
+                    if (!city.isEmpty()) sb.append(", ").append(city);
+                    sb.append(")");
+                }
+                if (!org.isEmpty()) sb.append("\nISP/Org: ").append(org);
+                sb.append("\nMullvad Exit: ").append(isMullvad ? "YES (Protected)" : "No");
+                return sb.toString();
+            }
+        } catch (Exception ignored) {}
+
+        // Fallback to Cloudflare trace
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL("https://1.1.1.1/cdn-cgi/trace").openConnection();
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(4500);
+            if (conn.getResponseCode() == 200) {
+                String body = readAll(conn.getInputStream());
+                String ip = extractTrace(body, "ip=");
+                String loc = extractTrace(body, "loc=");
+                String colo = extractTrace(body, "colo=");
+                return "IP: " + ip + " (" + loc + ")\nCloudflare Edge: " + colo;
+            }
+        } catch (Exception e) {
+            return "IP Check Failed: " + shortMsg(e);
+        }
+        return "IP Check Failed (no international access)";
+    }
+
+    public static String runQuickDownloadTest() {
+        String[] urls = new String[]{
+                "https://speed.cloudflare.com/__down?bytes=3000000",
+                "https://proof.ovh.net/files/1Mb.dat"
+        };
+        for (String u : urls) {
+            HttpURLConnection conn = null;
+            try {
+                long t0 = System.nanoTime();
+                conn = (HttpURLConnection) new URL(u).openConnection();
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(12000);
+                conn.setRequestProperty("User-Agent", "NetPulse/1.0");
+                int code = conn.getResponseCode();
+                if (code != 200) continue;
+
+                InputStream in = conn.getInputStream();
+                byte[] buf = new byte[16384];
+                long total = 0;
+                int n;
+                long firstByteAt = 0;
+                while ((n = in.read(buf)) != -1) {
+                    if (firstByteAt == 0) firstByteAt = System.nanoTime();
+                    total += n;
+                    if (System.nanoTime() - t0 > 12_000_000_000L) break;
+                }
+                long t1 = System.nanoTime();
+                in.close();
+
+                if (total > 0) {
+                    double sec = Math.max(0.05, (t1 - (firstByteAt > 0 ? firstByteAt : t0)) / 1_000_000_000.0);
+                    double mbps = (total * 8.0) / (sec * 1_000_000.0);
+                    double mb = total / (1024.0 * 1024.0);
+                    return String.format("Download: %.2f Mbps (%.2f MB in %.1fs)", mbps, mb, sec);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return "Speed test failed (blocked or timed out)";
+    }
+
+    private static int parseHttpStatus(String line) {
+        try {
+            String[] parts = line.split(" ");
+            if (parts.length >= 2) return Integer.parseInt(parts[1].trim());
+        } catch (Exception ignored) {}
+        return 0;
+    }
+
+    private static String readAll(InputStream in) throws Exception {
+        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) {
+            sb.append(line).append('\n');
+        }
+        br.close();
+        return sb.toString();
+    }
+
+    private static String extractJsonString(String json, String key) {
+        String needle = "\"" + key + "\"";
+        int idx = json.indexOf(needle);
+        if (idx < 0) return "";
+        int colon = json.indexOf(':', idx + needle.length());
+        if (colon < 0) return "";
+        int q1 = json.indexOf('"', colon + 1);
+        if (q1 < 0) return "";
+        int q2 = json.indexOf('"', q1 + 1);
+        if (q2 < 0) return "";
+        return json.substring(q1 + 1, q2);
+    }
+
+    private static String extractTrace(String body, String prefix) {
+        for (String line : body.split("\n")) {
+            if (line.startsWith(prefix)) return line.substring(prefix.length()).trim();
+        }
+        return "?";
+    }
+
+    private static void closeQuietly(Socket s) {
+        if (s != null) {
+            try { s.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static String shortMsg(Exception e) {
+        String m = e.getMessage();
+        if (m == null || m.isEmpty()) return e.getClass().getSimpleName();
+        return m.length() > 48 ? m.substring(0, 48) : m;
+    }
+}

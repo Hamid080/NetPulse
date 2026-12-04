@@ -1,0 +1,125 @@
+package com.netpulse.monitor;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+public final class Prefs {
+    private static final String NAME = "netpulse_prefs";
+
+    public static final String MODE_FULL_HTTPS = "FULL_HTTPS";
+    public static final String MODE_TCP_ONLY = "TCP_ONLY";
+
+    public static final String ICON_REAL_MS = "REAL_MS";
+    public static final String ICON_TCP_MS = "TCP_MS";
+    public static final String ICON_SCORE = "SCORE";
+
+    private static final String KEY_TARGET = "target";
+    private static final String KEY_MODE = "mode";
+    private static final String KEY_INTERVAL_SEC = "interval_sec";
+    private static final String KEY_ICON_MODE = "icon_mode";
+    private static final String KEY_AUTO_START = "auto_start";
+    private static final String KEY_RUNNING = "running";
+    private static final String KEY_CUSTOM_TARGETS = "custom_targets";
+
+    private Prefs() {}
+
+    private static SharedPreferences sp(Context ctx) {
+        return ctx.getApplicationContext().getSharedPreferences(NAME, Context.MODE_PRIVATE);
+    }
+
+    public static String getTarget(Context ctx) {
+        return sp(ctx).getString(KEY_TARGET, "cp.cloudflare.com:443");
+    }
+
+    public static void setTarget(Context ctx, String target) {
+        String clean = target == null ? "" : target.trim();
+        if (clean.isEmpty()) clean = "cp.cloudflare.com:443";
+        sp(ctx).edit().putString(KEY_TARGET, clean).apply();
+        addCustomTarget(ctx, clean);
+    }
+
+    public static String getMode(Context ctx) {
+        return sp(ctx).getString(KEY_MODE, MODE_FULL_HTTPS);
+    }
+
+    public static void setMode(Context ctx, String mode) {
+        sp(ctx).edit().putString(KEY_MODE, mode).apply();
+    }
+
+    public static int getIntervalSec(Context ctx) {
+        int val = sp(ctx).getInt(KEY_INTERVAL_SEC, 3);
+        if (val < 1) return 2;
+        if (val > 60) return 60;
+        return val;
+    }
+
+    public static void setIntervalSec(Context ctx, int sec) {
+        sp(ctx).edit().putInt(KEY_INTERVAL_SEC, sec).apply();
+    }
+
+    public static String getIconMode(Context ctx) {
+        return sp(ctx).getString(KEY_ICON_MODE, ICON_REAL_MS);
+    }
+
+    public static void setIconMode(Context ctx, String iconMode) {
+        sp(ctx).edit().putString(KEY_ICON_MODE, iconMode).apply();
+    }
+
+    public static boolean isAutoStart(Context ctx) {
+        return sp(ctx).getBoolean(KEY_AUTO_START, true);
+    }
+
+    public static void setAutoStart(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_AUTO_START, enabled).apply();
+    }
+
+    public static boolean wasRunning(Context ctx) {
+        return sp(ctx).getBoolean(KEY_RUNNING, false);
+    }
+
+    public static void setRunning(Context ctx, boolean running) {
+        sp(ctx).edit().putBoolean(KEY_RUNNING, running).apply();
+    }
+
+    public static List<String> getSavedTargets(Context ctx) {
+        String raw = sp(ctx).getString(KEY_CUSTOM_TARGETS, "");
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String item : raw.split("\n")) {
+                String t = item.trim();
+                if (!t.isEmpty()) set.add(t);
+            }
+        }
+        return new ArrayList<>(set);
+    }
+
+    public static void addCustomTarget(Context ctx, String target) {
+        List<String> presets = Arrays.asList(
+                "cp.cloudflare.com:443",
+                "www.gstatic.com:443",
+                "am.i.mullvad.net:443",
+                "1.1.1.1:443",
+                "8.8.8.8:443",
+                "github.com:443"
+        );
+        if (presets.contains(target)) return;
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        set.add(target);
+        set.addAll(getSavedTargets(ctx));
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (String s : set) {
+            if (count >= 8) break;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(s);
+            count++;
+        }
+        sp(ctx).edit().putString(KEY_CUSTOM_TARGETS, sb.toString()).apply();
+    }
+}
