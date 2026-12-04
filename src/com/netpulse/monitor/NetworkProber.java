@@ -29,6 +29,8 @@ public final class NetworkProber {
 
     private static final int TCP_TIMEOUT_MS = 2500;
     private static final int REAL_TIMEOUT_MS = 4000;
+    private static final int BURST_TCP_TIMEOUT_MS = 1500;
+    private static final int BURST_REAL_TIMEOUT_MS = 2200;
     private static final int WINDOW_SIZE = 20;
 
     private static final Pattern IPV4_PATTERN = Pattern.compile(
@@ -73,11 +75,18 @@ public final class NetworkProber {
     private final Deque<Integer> recentJitters = new ArrayDeque<>();
     private final Deque<Integer> recentScores = new ArrayDeque<>();
     private String lastTargetKey = "";
+    private long generation = 0;
 
-    public synchronized void resetWindow() {
+    public synchronized long resetWindow() {
         window.clear();
         recentJitters.clear();
         recentScores.clear();
+        generation++;
+        return generation;
+    }
+
+    public synchronized long getGeneration() {
+        return generation;
     }
 
     public static ParsedTarget parseTarget(String input) {
@@ -194,9 +203,14 @@ public final class NetworkProber {
     }
 
     public ProbeResult probe(Context ctx, String targetInput, String mode, long rxBps, long txBps) {
+        return probe(ctx, targetInput, mode, rxBps, txBps, false, getGeneration());
+    }
+
+    public ProbeResult probe(Context ctx, String targetInput, String mode, long rxBps, long txBps, boolean fastBurst, long expectedGen) {
         ParsedTarget target = parseTarget(targetInput);
         String key = target.display() + "|" + mode;
         synchronized (this) {
+            if (expectedGen != generation) return null;
             if (!key.equals(lastTargetKey)) {
                 window.clear();
                 recentJitters.clear();
@@ -204,6 +218,9 @@ public final class NetworkProber {
                 lastTargetKey = key;
             }
         }
+
+        int tcpTimeout = fastBurst ? BURST_TCP_TIMEOUT_MS : TCP_TIMEOUT_MS;
+        int realTimeout = fastBurst ? BURST_REAL_TIMEOUT_MS : REAL_TIMEOUT_MS;
 
         String transport = detectTransport(ctx);
         boolean doReal = Prefs.MODE_FULL_HTTPS.equals(mode);
@@ -235,7 +252,7 @@ public final class NetworkProber {
                 sock = new Socket();
                 sock.setTcpNoDelay(true);
                 long t0 = System.nanoTime();
-                sock.connect(new InetSocketAddress(addr, target.port), TCP_TIMEOUT_MS);
+                sock.connect(new InetSocketAddress(addr, target.port), tcpTimeout);
                 long t1 = System.nanoTime();
                 tcpMs = (int) Math.max(1, (t1 - t0) / 1_000_000L);
                 tcpOk = true;
@@ -260,14 +277,14 @@ public final class NetworkProber {
                 long t0 = System.nanoTime();
                 raw = new Socket();
                 raw.setTcpNoDelay(true);
-                raw.setSoTimeout(REAL_TIMEOUT_MS);
-                raw.connect(new InetSocketAddress(addr, target.port), TCP_TIMEOUT_MS);
+                raw.setSoTimeout(realTimeout);
+                raw.connect(new InetSocketAddress(addr, target.port), tcpTimeout);
 
                 Socket activeSock = raw;
                 if (target.useTls) {
                     SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
                     ssl = (SSLSocket) factory.createSocket(raw, target.host, target.port, true);
-                    ssl.setSoTimeout(REAL_TIMEOUT_MS);
+                    ssl.setSoTimeout(realTimeout);
                     if (!target.isIpLiteral) {
                         try {
                             SSLParameters params = ssl.getSSLParameters();
@@ -322,6 +339,9 @@ public final class NetworkProber {
         int avg3JitterMs;
 
         synchronized (this) {
+            // Discard stale in-flight probe if user pressed Refresh / changed target
+            if (expectedGen != generation) return null;
+
             window.addLast(new Sample(overallSuccess, tcpOk ? tcpMs : -1, realOk ? realMs : -1));
             while (window.size() > WINDOW_SIZE) {
                 window.removeFirst();

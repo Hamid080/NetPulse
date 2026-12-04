@@ -316,24 +316,24 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             intRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
 
-        // Status Bar Icon Metric
+        // Status Bar Icon Metric (Health % is primary default)
         cfgCard.addView(makeText("Status Bar Live Icon", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout iconRow = new LinearLayout(this);
         iconRow.setOrientation(LinearLayout.HORIZONTAL);
         cfgCard.addView(iconRow, lpMatchWrap(0, 0, 0, 0));
 
-        btnIconReal = makeChoiceButton("Real ms");
+        btnIconScore = makeChoiceButton("Health %");
+        btnIconScore.setOnClickListener(v -> setIconPref(Prefs.ICON_SCORE));
+        btnIconReal = makeChoiceButton("RD ms");
         btnIconReal.setOnClickListener(v -> setIconPref(Prefs.ICON_REAL_MS));
         btnIconTcp = makeChoiceButton("TCP ms");
         btnIconTcp.setOnClickListener(v -> setIconPref(Prefs.ICON_TCP_MS));
-        btnIconScore = makeChoiceButton("Score %");
-        btnIconScore.setOnClickListener(v -> setIconPref(Prefs.ICON_SCORE));
 
+        iconRow.addView(btnIconScore, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        iconRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         iconRow.addView(btnIconReal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         iconRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         iconRow.addView(btnIconTcp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        iconRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-        iconRow.addView(btnIconScore, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         refreshConfigButtons();
 
@@ -429,7 +429,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         Prefs.setIconMode(this, iconMode);
         refreshConfigButtons();
         if (LiveState.isRunning()) {
-            NetMonitorService.sendAction(this, NetMonitorService.ACTION_PROBE_NOW);
+            NetMonitorService.sendAction(this, NetMonitorService.ACTION_UPDATE_ICON);
         }
     }
 
@@ -501,6 +501,31 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             btnToggleService.setText(running ? "EXIT" : "START");
             btnToggleService.setBackground(makeRoundedBg(running ? 0xFFDC2626 : 0xFF16A34A, 0, dp(20)));
 
+            int phase = LiveState.getWarmupPhase();
+            int calcSec = LiveState.getCalcSecondsLeft();
+
+            if (phase == LiveState.PHASE_CALCULATING) {
+                sparklineView.setSamples(java.util.Collections.emptyList());
+                tvTransport.setText(NetworkProber.detectTransport(this) + " • CALCULATING");
+                tvScore.setText(Math.max(1, calcSec) + "s");
+                tvScore.setTextColor(0xFF38BDF8);
+                tvGrade.setText("CALCULATING " + Math.max(1, calcSec));
+                tvGrade.setTextColor(0xFF38BDF8);
+                tvNetStatus.setText("Collecting 10 probes (2/sec)…");
+                tvNetStatus.setTextColor(0xFF94A3B8);
+                tvTcpVal.setText("-- ms");
+                tvTcpVal.setTextColor(0xFF64748B);
+                tvTcpSub.setText("calculating…");
+                tvRealVal.setText("-- ms");
+                tvRealVal.setTextColor(0xFF64748B);
+                tvRealSub.setText("calculating…");
+                tvJitterVal.setText("-- ms");
+                tvLossVal.setText("-- %");
+                tvLossVal.setTextColor(0xFF64748B);
+                tvTargetInfo.setText("Target: " + Prefs.getTarget(this));
+                return;
+            }
+
             sparklineView.setSamples(history);
 
             if (latest == null) {
@@ -508,14 +533,18 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 return;
             }
 
-            tvTransport.setText(latest.transportLabel + (paused ? " • PAUSED" : (running ? " • LIVE" : " • STOPPED")));
+            String stateSuffix = paused ? " • PAUSED"
+                    : (phase == LiveState.PHASE_NORMALISING ? " • NORMALISING"
+                    : (running ? " • LIVE" : " • STOPPED"));
+            tvTransport.setText(latest.transportLabel + stateSuffix);
 
             int color = gradeColor(latest.qualityGrade);
             tvScore.setText(String.valueOf(latest.qualityScore));
             tvScore.setTextColor(color);
             tvGrade.setText(latest.qualityGrade);
             tvGrade.setTextColor(color);
-            tvNetStatus.setText(latest.netStatus + (latest.dnsPoisoned ? " (" + latest.resolvedIp + ")" : ""));
+            String statusPrefix = phase == LiveState.PHASE_NORMALISING ? "Normalising • " : "";
+            tvNetStatus.setText(statusPrefix + latest.netStatus + (latest.dnsPoisoned ? " (" + latest.resolvedIp + ")" : ""));
             tvNetStatus.setTextColor(latest.dnsPoisoned || "INTRANET".equals(latest.qualityGrade) ? 0xFFEF4444 : 0xFF94A3B8);
 
             tvLiveSpeed.setText("↓ " + ProbeResult.formatSpeed(latest.rxBytesPerSec)

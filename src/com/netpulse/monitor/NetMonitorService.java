@@ -21,7 +21,10 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.TypefaceSpan;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -35,16 +38,18 @@ public final class NetMonitorService extends Service {
     public static final String ACTION_PAUSE_TOGGLE = "com.netpulse.monitor.ACTION_PAUSE_TOGGLE";
     public static final String ACTION_PROBE_NOW = "com.netpulse.monitor.ACTION_PROBE_NOW";
     public static final String ACTION_RELOAD_CONFIG = "com.netpulse.monitor.ACTION_RELOAD_CONFIG";
+    public static final String ACTION_UPDATE_ICON = "com.netpulse.monitor.ACTION_UPDATE_ICON";
 
     private static final String CHANNEL_ID = "netpulse_live_v1";
     private static final int NOTIF_ID = 1001;
 
     private ScheduledExecutorService scheduler;
+    private ExecutorService probePool;
     private ScheduledFuture<?> speedTask;
-    private ScheduledFuture<?> probeTask;
+    private final List<ScheduledFuture<?>> probeSchedule = new ArrayList<>();
 
     private final NetworkProber prober = new NetworkProber();
-    private final AtomicBoolean probeInFlight = new AtomicBoolean(false);
+    private final AtomicBoolean steadyProbeInFlight = new AtomicBoolean(false);
     private volatile boolean paused = false;
 
     private long lastRxBytes = -1;
@@ -80,6 +85,7 @@ public final class NetMonitorService extends Service {
         super.onCreate();
         createChannel();
         scheduler = Executors.newScheduledThreadPool(2);
+        probePool = Executors.newFixedThreadPool(6);
     }
 
     @Override
@@ -89,37 +95,41 @@ public final class NetMonitorService extends Service {
         if (ACTION_STOP.equals(action)) {
             Prefs.setRunning(this, false);
             LiveState.setStatus(false, false);
-            stopLoops();
+            stopAllTasks();
             stopForeground(true);
             stopSelf();
             LiveState.requestExit();
             return START_NOT_STICKY;
         }
 
-        if (ACTION_PAUSE_TOGGLE.equals(action)) {
-            paused = !paused;
-            LiveState.setStatus(true, paused);
+        if (ACTION_UPDATE_ICON.equals(action)) {
             updateNotification(LiveState.getLatest());
             return START_STICKY;
         }
 
-        if (ACTION_PROBE_NOW.equals(action)) {
+        if (ACTION_PAUSE_TOGGLE.equals(action)) {
+            paused = !paused;
             if (paused) {
-                paused = false;
+                cancelProbeSchedule();
+                prober.resetWindow();
+                LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
+                LiveState.setStatus(true, true);
+                updateNotification(LiveState.getLatest());
+            } else {
                 LiveState.setStatus(true, false);
+                startWarmupCycle();
             }
-            triggerImmediateProbe();
             return START_STICKY;
         }
 
-        if (ACTION_RELOAD_CONFIG.equals(action)) {
-            prober.resetWindow();
-            LiveState.clearHistory();
-            rescheduleProbeLoop();
-            triggerImmediateProbe();
+        if (ACTION_PROBE_NOW.equals(action) || ACTION_RELOAD_CONFIG.equals(action)) {
+            paused = false;
+            LiveState.setStatus(true, false);
+            startWarmupCycle();
             return START_STICKY;
         }
 
+        // ACTION_START or restart by system
         paused = false;
         Prefs.setRunning(this, true);
         LiveState.setStatus(true, false);
@@ -132,16 +142,15 @@ public final class NetMonitorService extends Service {
         }
 
         startSpeedLoop();
-        rescheduleProbeLoop();
+        startWarmupCycle();
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
-        stopLoops();
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-        }
+        stopAllTasks();
+        if (scheduler != null) scheduler.shutdownNow();
+        if (probePool != null) probePool.shutdownNow();
         LiveState.setStatus(false, false);
         super.onDestroy();
     }
@@ -196,46 +205,107 @@ public final class NetMonitorService extends Service {
         }, 1, 1, TimeUnit.SECONDS);
     }
 
-    private void rescheduleProbeLoop() {
-        if (probeTask != null) {
-            probeTask.cancel(false);
+    /**
+     * Full reset + 2-stage warmup:
+     *  - Stage 1 (0..5s):  Calculating 5..4..3..2..1, 10 probes @ 2/sec (every 500ms)
+     *  - Stage 2 (5..15s): Normalising, shows preliminary numbers, 10 probes @ 1/sec
+     *  - Stage 3 (15s+):   Steady state (no tag) @ user's chosen interval (default 5s)
+     */
+    private synchronized void startWarmupCycle() {
+        cancelProbeSchedule();
+        steadyProbeInFlight.set(false);
+
+        final long gen = prober.resetWindow();
+        LiveState.resetAll();
+        LiveState.setWarmup(LiveState.PHASE_CALCULATING, 5);
+        updateNotification(null);
+
+        // Countdown ticks: 4, 3, 2, 1 at t = 1s, 2s, 3s, 4s
+        for (int s = 1; s <= 4; s++) {
+            final int rem = 5 - s;
+            probeSchedule.add(scheduler.schedule(() -> {
+                if (paused || prober.getGeneration() != gen) return;
+                LiveState.setWarmup(LiveState.PHASE_CALCULATING, rem);
+                updateNotification(LiveState.getLatest());
+            }, s, TimeUnit.SECONDS));
         }
+
+        // Stage 1: 10 probes at 2/sec (every 500ms: 0ms, 500ms, ..., 4500ms)
+        for (int i = 0; i < 10; i++) {
+            probeSchedule.add(scheduler.schedule(() -> {
+                if (paused || prober.getGeneration() != gen) return;
+                dispatchAsyncProbe(gen, true);
+            }, i * 500L, TimeUnit.MILLISECONDS));
+        }
+
+        // Transition at t = 5s -> Normalising (preliminary numbers unlocked)
+        probeSchedule.add(scheduler.schedule(() -> {
+            if (paused || prober.getGeneration() != gen) return;
+            LiveState.setWarmup(LiveState.PHASE_NORMALISING, 0);
+            updateNotification(LiveState.getLatest());
+        }, 5000L, TimeUnit.MILLISECONDS));
+
+        // Stage 2: 10 more probes at 1/sec (t = 5s, 6s, ..., 14s) to fill full 20-probe window
+        for (int i = 0; i < 10; i++) {
+            probeSchedule.add(scheduler.schedule(() -> {
+                if (paused || prober.getGeneration() != gen) return;
+                dispatchAsyncProbe(gen, false);
+            }, 5000L + (i * 1000L), TimeUnit.MILLISECONDS));
+        }
+
+        // Transition at t = 15s -> Steady state (remove Normalising tag & resume user interval)
+        probeSchedule.add(scheduler.schedule(() -> {
+            if (paused || prober.getGeneration() != gen) return;
+            LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
+            updateNotification(LiveState.getLatest());
+            startSteadyLoop(gen);
+        }, 15000L, TimeUnit.MILLISECONDS));
+    }
+
+    private synchronized void startSteadyLoop(final long gen) {
         int intervalSec = Prefs.getIntervalSec(this);
-        probeTask = scheduler.scheduleWithFixedDelay(() -> {
-            if (!paused) {
-                runOneProbe();
+        probeSchedule.add(scheduler.scheduleWithFixedDelay(() -> {
+            if (paused || prober.getGeneration() != gen) return;
+            if (!steadyProbeInFlight.compareAndSet(false, true)) return;
+            try {
+                runProbeSync(gen, false);
+            } finally {
+                steadyProbeInFlight.set(false);
             }
-        }, 0, intervalSec, TimeUnit.SECONDS);
+        }, intervalSec, intervalSec, TimeUnit.SECONDS));
     }
 
-    private void triggerImmediateProbe() {
-        if (scheduler != null && !scheduler.isShutdown()) {
-            scheduler.execute(this::runOneProbe);
-        }
+    private void dispatchAsyncProbe(final long gen, final boolean fastBurst) {
+        if (probePool == null || probePool.isShutdown()) return;
+        probePool.execute(() -> runProbeSync(gen, fastBurst));
     }
 
-    private void runOneProbe() {
-        if (!probeInFlight.compareAndSet(false, true)) return;
+    private void runProbeSync(final long gen, final boolean fastBurst) {
         try {
+            if (paused || prober.getGeneration() != gen) return;
             String target = Prefs.getTarget(this);
             String mode = Prefs.getMode(this);
-            ProbeResult res = prober.probe(this, target, mode, currentRxBps, currentTxBps);
+            ProbeResult res = prober.probe(this, target, mode, currentRxBps, currentTxBps, fastBurst, gen);
+            if (res == null || paused || prober.getGeneration() != gen) return;
             LiveState.pushProbe(res);
-            updateNotification(res);
-        } catch (Exception ignored) {
-        } finally {
-            probeInFlight.set(false);
-        }
+            if (LiveState.getWarmupPhase() != LiveState.PHASE_CALCULATING) {
+                updateNotification(res);
+            }
+        } catch (Exception ignored) {}
     }
 
-    private void stopLoops() {
+    private synchronized void cancelProbeSchedule() {
+        for (ScheduledFuture<?> f : probeSchedule) {
+            if (f != null) f.cancel(false);
+        }
+        probeSchedule.clear();
+    }
+
+    private void stopAllTasks() {
+        cancelProbeSchedule();
         if (speedTask != null) {
             speedTask.cancel(true);
             speedTask = null;
-        }
-        if (probeTask != null) {
-            probeTask.cancel(true);
-            probeTask = null;
         }
     }
 
@@ -277,7 +347,7 @@ public final class NetMonitorService extends Service {
         PendingIntent contentPi = PendingIntent.getActivity(
                 this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        PendingIntent probeNowPi = PendingIntent.getService(
+        PendingIntent refreshPi = PendingIntent.getService(
                 this, 1,
                 new Intent(this, NetMonitorService.class).setAction(ACTION_PROBE_NOW),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -287,7 +357,7 @@ public final class NetMonitorService extends Service {
                 new Intent(this, NetMonitorService.class).setAction(ACTION_PAUSE_TOGGLE),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        PendingIntent stopPi = PendingIntent.getService(
+        PendingIntent exitPi = PendingIntent.getService(
                 this, 3,
                 new Intent(this, NetMonitorService.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -295,40 +365,51 @@ public final class NetMonitorService extends Service {
         String speedPart = "↓" + ProbeResult.formatFixedSpeed(currentRxBps)
                 + " ↑" + ProbeResult.formatFixedSpeed(currentTxBps);
 
+        int phase = LiveState.getWarmupPhase();
+        int calcSec = LiveState.getCalcSecondsLeft();
+
         String titleStr;
         String line2Str;
         int accentColor = 0xFF38BDF8;
 
-        if (res == null) {
+        if (paused) {
+            titleStr = "⏸ --% " + speedPart;
+            line2Str = "Paused";
+        } else if (phase == LiveState.PHASE_CALCULATING) {
+            int showSec = Math.max(1, calcSec);
             titleStr = "⚪ --% " + speedPart;
-            line2Str = "TCP  --  RD  --  J --  L --%";
+            line2Str = "Calculating " + showSec + "...";
+        } else if (res == null) {
+            titleStr = "⚪ --% " + speedPart;
+            line2Str = "Calculating...";
         } else {
             int displayScore = res.avg3Score;
-            String dot = paused ? "⏸" : scoreDot(displayScore, res.qualityGrade);
+            String dot = scoreDot(displayScore, res.qualityGrade);
             accentColor = scoreColor(displayScore, res.qualityGrade);
 
-            // Line 1: color dot + fixed-width percent + fixed-width 3s avg speed
+            // Line 1: color dot + fixed-width health % + fixed-width 3s avg speed
             titleStr = String.format(Locale.US, "%s%3d%% %s", dot, displayScore, speedPart);
 
-            // Line 2 (single compact fixed-width line, no tall BigTextStyle):
-            // 3-probe avg TCP, RD, Jitter + 20-probe Loss
+            // Line 2: compact fixed-width metrics (+ Normalising tag during stage 2)
             String tcpVal = formatFixedMs(res.avg3TcpMs);
             String jitVal = formatFixedShort(res.avg3JitterMs);
             String lossVal = String.format(Locale.US, "%3d%%", res.lossPercent);
 
+            String metrics;
             if (res.realAttempted) {
                 String rdVal = formatFixedMs(res.avg3RealMs);
-                line2Str = "TCP" + tcpVal + " RD" + rdVal + " J" + jitVal + " L" + lossVal;
+                metrics = "TCP" + tcpVal + " RD" + rdVal + " J" + jitVal + " L" + lossVal;
             } else {
-                line2Str = "TCP" + tcpVal + "  J" + jitVal + "  L" + lossVal;
+                metrics = "TCP" + tcpVal + "  J" + jitVal + "  L" + lossVal;
             }
+            line2Str = (phase == LiveState.PHASE_NORMALISING) ? ("Normalising • " + metrics) : metrics;
         }
 
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
 
-        b.setSmallIcon(buildStatusBarIcon(res))
+        b.setSmallIcon(buildStatusBarIcon(res, phase, calcSec))
                 .setColor(accentColor)
                 .setContentTitle(mono(titleStr))
                 .setContentText(mono(line2Str))
@@ -338,14 +419,14 @@ public final class NetMonitorService extends Service {
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .addAction(new Notification.Action.Builder(null, "Refresh", probeNowPi).build())
+                .addAction(new Notification.Action.Builder(null, "Refresh", refreshPi).build())
                 .addAction(new Notification.Action.Builder(null, paused ? "Resume" : "Pause", pausePi).build())
-                .addAction(new Notification.Action.Builder(null, "Exit", stopPi).build());
+                .addAction(new Notification.Action.Builder(null, "Exit", exitPi).build());
 
         return b.build();
     }
 
-    /** Strictly 4 chars: " 84", "210", "1.2s", or "FAIL" (leading space for alignment). */
+    /** Strictly 4 chars: "  84", " 210", "1.2s", or "FAIL". */
     private static String formatFixedMs(int ms) {
         if (ms <= 0) return "FAIL";
         if (ms < 1000) return String.format(Locale.US, "%4d", ms);
@@ -358,29 +439,29 @@ public final class NetMonitorService extends Service {
         return String.format(Locale.US, "%3d", Math.min(999, ms));
     }
 
-    private Icon buildStatusBarIcon(ProbeResult res) {
+    private Icon buildStatusBarIcon(ProbeResult res, int phase, int calcSec) {
         String top = "...";
         String sub = "NET";
 
         if (paused) {
             top = "II";
             sub = "PAUS";
+        } else if (phase == LiveState.PHASE_CALCULATING) {
+            top = String.valueOf(Math.max(1, calcSec));
+            sub = "CALC";
         } else if (res != null) {
             if ("OFFLINE".equals(res.qualityGrade)) {
-                top = "OFF";
-                sub = "NET";
+                top = "0";
+                sub = "OFF";
             } else if ("INTRANET".equals(res.qualityGrade)) {
                 top = "INT";
                 sub = res.dnsPoisoned ? "DNS" : "DPI";
             } else {
                 String mode = Prefs.getIconMode(this);
-                if (Prefs.ICON_SCORE.equals(mode)) {
-                    top = String.valueOf(res.avg3Score);
-                    sub = "%";
-                } else if (Prefs.ICON_TCP_MS.equals(mode)) {
+                if (Prefs.ICON_TCP_MS.equals(mode)) {
                     top = res.avg3TcpMs > 0 ? formatIconMs(res.avg3TcpMs) : "ERR";
                     sub = "TCP";
-                } else {
+                } else if (Prefs.ICON_REAL_MS.equals(mode)) {
                     if (res.realAttempted && res.avg3RealMs > 0) {
                         top = formatIconMs(res.avg3RealMs);
                         sub = "RD";
@@ -391,6 +472,10 @@ public final class NetMonitorService extends Service {
                         top = "ERR";
                         sub = "NET";
                     }
+                } else {
+                    // Default: Health % (ICON_SCORE)
+                    top = String.valueOf(res.avg3Score);
+                    sub = phase == LiveState.PHASE_NORMALISING ? "~%" : "%";
                 }
             }
         }

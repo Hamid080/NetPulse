@@ -53,7 +53,7 @@ public final class Prefs {
     }
 
     public static int getIntervalSec(Context ctx) {
-        int val = sp(ctx).getInt(KEY_INTERVAL_SEC, 3);
+        int val = sp(ctx).getInt(KEY_INTERVAL_SEC, 5);
         if (val < 1) return 2;
         if (val > 60) return 60;
         return val;
@@ -64,7 +64,7 @@ public final class Prefs {
     }
 
     public static String getIconMode(Context ctx) {
-        return sp(ctx).getString(KEY_ICON_MODE, ICON_REAL_MS);
+        return sp(ctx).getString(KEY_ICON_MODE, ICON_SCORE);
     }
 
     public static void setIconMode(Context ctx, String iconMode) {

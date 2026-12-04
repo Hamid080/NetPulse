@@ -5,6 +5,10 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class LiveState {
+    public static final int PHASE_IDLE = 0;
+    public static final int PHASE_CALCULATING = 1;
+    public static final int PHASE_NORMALISING = 2;
+
     public interface Listener {
         void onStateUpdated(ProbeResult latest, List<ProbeResult> history, boolean running, boolean paused);
         default void onExitRequested() {}
@@ -15,6 +19,8 @@ public final class LiveState {
     private static volatile ProbeResult latest = null;
     private static volatile boolean running = false;
     private static volatile boolean paused = false;
+    private static volatile int warmupPhase = PHASE_IDLE;
+    private static volatile int calcSecondsLeft = 0;
     private static final List<ProbeResult> history = new ArrayList<>();
     private static final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
 
@@ -33,7 +39,15 @@ public final class LiveState {
         if (latest != null) {
             latest = latest.withSpeeds(rxBps, txBps, transport);
             notifyAllListeners();
+        } else if (warmupPhase == PHASE_CALCULATING) {
+            notifyAllListeners();
         }
+    }
+
+    public static synchronized void resetAll() {
+        latest = null;
+        history.clear();
+        notifyAllListeners();
     }
 
     public static synchronized void clearHistory() {
@@ -41,14 +55,32 @@ public final class LiveState {
         notifyAllListeners();
     }
 
+    public static synchronized void setWarmup(int phase, int secondsLeft) {
+        warmupPhase = phase;
+        calcSecondsLeft = Math.max(0, secondsLeft);
+        notifyAllListeners();
+    }
+
     public static synchronized void setStatus(boolean isRunning, boolean isPaused) {
         running = isRunning;
         paused = isPaused;
+        if (!isRunning) {
+            warmupPhase = PHASE_IDLE;
+            calcSecondsLeft = 0;
+        }
         notifyAllListeners();
     }
 
     public static ProbeResult getLatest() {
         return latest;
+    }
+
+    public static int getWarmupPhase() {
+        return warmupPhase;
+    }
+
+    public static int getCalcSecondsLeft() {
+        return calcSecondsLeft;
     }
 
     public static synchronized List<ProbeResult> getHistorySnapshot() {
