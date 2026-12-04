@@ -392,7 +392,7 @@ public final class NetMonitorService extends Service {
 
             // Line 2: compact fixed-width metrics (+ Normalising tag during stage 2)
             String tcpVal = formatFixedMs(res.avg3TcpMs);
-            String jitVal = formatFixedShort(res.avg3JitterMs);
+            String jitVal = formatFixedJitter(res.avg3JitterMs);
             String lossVal = String.format(Locale.US, "%3d%%", res.lossPercent);
 
             String metrics;
@@ -433,10 +433,11 @@ public final class NetMonitorService extends Service {
         return String.format(Locale.US, "%3.1fs", Math.min(9.9, ms / 1000.0));
     }
 
-    /** Strictly 3 chars: " 12", "120", "999". */
-    private static String formatFixedShort(int ms) {
-        if (ms < 0) return " --";
-        return String.format(Locale.US, "%3d", Math.min(999, ms));
+    /** Strictly 4 chars: "   0", "  12", " 739", "1.4s", "9.9s" (supports >999ms jitter). */
+    private static String formatFixedJitter(int ms) {
+        if (ms < 0) return "  --";
+        if (ms < 1000) return String.format(Locale.US, "%4d", ms);
+        return String.format(Locale.US, "%3.1fs", Math.min(9.9, ms / 1000.0));
     }
 
     private Icon buildStatusBarIcon(ProbeResult res, int phase, int calcSec) {

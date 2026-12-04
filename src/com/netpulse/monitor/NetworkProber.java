@@ -412,7 +412,8 @@ public final class NetworkProber {
             avg3JitterMs = recentJitters.isEmpty() ? jitterMs : Math.round((float) jSum / recentJitters.size());
         }
 
-        // Compute Quality Score (0..100) and Internet Status
+        // Compute Log-Logistic (Log-Sigmoid) Quality Score (0..99) and Internet Status
+        // 0% / OFFLINE is strictly reserved for literal no internet (no network or 100% loss).
         int score;
         String grade;
         String netStatus;
@@ -422,12 +423,12 @@ public final class NetworkProber {
             grade = "OFFLINE";
             netStatus = "OFFLINE";
         } else if (dnsPoisoned) {
-            score = 5;
+            score = 1;
             grade = "INTRANET";
             netStatus = "DNS POISONED";
-        } else if (doReal && tcpOk && !realOk) {
-            // Classic Iran condition: TCP port open / intercepted, but TLS/HTTPS blocked or stalled!
-            score = 15;
+        } else if (doReal && tcpOk && !realOk && avgRealMs <= 0) {
+            // Classic Iran condition: TCP port open / intercepted, but TLS/HTTPS completely blocked!
+            score = 2;
             grade = "INTRANET";
             netStatus = "INTRANET / DPI";
         } else if (!overallSuccess && lossPercent >= 100) {
@@ -435,43 +436,38 @@ public final class NetworkProber {
             grade = "OFFLINE";
             netStatus = "OFFLINE";
         } else {
-            double s = 100.0;
-
-            // 1. Latency penalty (prefer Real Delay in full mode, else TCPing)
-            int primaryMs = (doReal && realMs > 0) ? realMs : (tcpMs > 0 ? tcpMs : (avgRealMs > 0 ? avgRealMs : avgTcpMs));
-            if (primaryMs < 0) {
-                s -= 50.0;
-            } else if (doReal) {
-                // For HTTPS Real Delay (TCP+TLS+TTFB): <=220ms ideal, 220..1500ms scales down
-                if (primaryMs > 220) {
-                    s -= Math.min(45.0, (primaryMs - 220) / 28.0);
-                }
+            // Effective impairment I (0 = ideal, larger = worse) mapped through Log-Logistic S-curve:
+            //   Score = 100 / (1 + (I / 1.35)^1.55), clamped to [1, 99] while connected.
+            int primaryMs;
+            if (doReal) {
+                primaryMs = realMs > 0 ? realMs : (avgRealMs > 0 ? avgRealMs : (tcpMs > 0 ? tcpMs * 2 : 1800));
             } else {
-                // For TCPing only: <=90ms ideal, 90..800ms scales down
-                if (primaryMs > 90) {
-                    s -= Math.min(45.0, (primaryMs - 90) / 16.0);
-                }
+                primaryMs = tcpMs > 0 ? tcpMs : (avgTcpMs > 0 ? avgTcpMs : 900);
             }
 
-            // 2. Jitter penalty: <=15ms ideal, up to 25 pts
-            if (jitterMs > 15) {
-                s -= Math.min(25.0, (jitterMs - 15) / 8.0);
-            }
+            double lat = doReal
+                    ? Math.max(0.0, primaryMs - 30.0) / 300.0
+                    : Math.max(0.0, primaryMs - 15.0) / 150.0;
+            double jit = Math.max(0.0, jitterMs) / 100.0;
+            double lossOdds = (lossPercent / Math.max(0.5, 100.0 - lossPercent)) * 6.0;
 
-            // 3. Packet/probe loss penalty: 2.2 pts per 1% loss
-            s -= Math.min(60.0, lossPercent * 2.2);
+            double impairment = 0.55 * lat + 0.30 * jit + 1.0 * lossOdds;
 
-            // 4. Current probe failed penalty
-            if (!overallSuccess) {
-                s -= 20.0;
-            }
-
-            // 5. Severe TCP-vs-Real gap (throttling / heavy DPI inspection)
+            // Mild extra impairment for severe TCP-vs-Real gap (heavy DPI / throttling)
             if (doReal && tcpMs > 0 && realMs > 0 && realMs > (tcpMs * 5 + 400)) {
-                s -= 10.0;
+                impairment += 0.45;
+            }
+            // Mild penalty if this specific probe dropped
+            if (!overallSuccess) {
+                impairment += 0.65;
             }
 
-            score = (int) Math.max(0, Math.min(100, Math.round(s)));
+            if (impairment <= 0.001) {
+                score = 99;
+            } else {
+                double s = 100.0 / (1.0 + Math.pow(impairment / 1.35, 1.55));
+                score = (int) Math.max(1, Math.min(99, Math.round(s)));
+            }
 
             if (score >= 82) {
                 grade = "EXCELLENT";
@@ -482,12 +478,9 @@ public final class NetworkProber {
             } else if (score >= 42) {
                 grade = "FAIR";
                 netStatus = lossPercent >= 15 ? "HIGH LOSS" : "DEGRADED";
-            } else if (score > 0) {
+            } else {
                 grade = "POOR";
                 netStatus = lossPercent >= 30 ? "HIGH LOSS" : "DEGRADED";
-            } else {
-                grade = "OFFLINE";
-                netStatus = "OFFLINE";
             }
         }
 
