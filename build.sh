@@ -13,6 +13,22 @@ OUT_APK="$BUILD_DIR/NetPulse.apk"
 rm -rf "$GEN_DIR" "$CLASSES_DIR" "$DEX_DIR" "$BUILD_DIR/res.zip" "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk" "$OUT_APK" "$OUT_APK.idsig"
 mkdir -p "$GEN_DIR" "$CLASSES_DIR" "$DEX_DIR"
 
+# Auto-bump versionCode & versionName so Android/MIUI always upgrades in-place without uninstalling
+python3 - "$APP_DIR/AndroidManifest.xml" << 'PYEOF'
+import re, sys
+path = sys.argv[1]
+with open(path, 'r', encoding='utf-8') as f:
+    text = f.read()
+m = re.search(r'android:versionCode="(\d+)"', text)
+if m:
+    new_code = int(m.group(1)) + 1
+    text = re.sub(r'android:versionCode="\d+"', f'android:versionCode="{new_code}"', text, count=1)
+    text = re.sub(r'android:versionName="[^"]+"', f'android:versionName="1.0.{new_code}"', text, count=1)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    print(f"[0/5] Bumped versionCode -> {new_code} (v1.0.{new_code})")
+PYEOF
+
 echo "[1/5] Compiling resources with aapt2..."
 aapt2 compile --dir "$APP_DIR/res" -o "$BUILD_DIR/res.zip"
 
