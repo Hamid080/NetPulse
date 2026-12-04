@@ -53,6 +53,13 @@ public final class NetMonitorService extends Service {
     private final NetworkProber prober = new NetworkProber();
     private final AtomicBoolean steadyProbeInFlight = new AtomicBoolean(false);
     private volatile boolean paused = false;
+    private volatile boolean foregroundStarted = false;
+
+    // Icon cache & notification rate-limit/dedup (prevents MIUI/Android 13 notify drops)
+    private String lastIconKey = "";
+    private Icon cachedIcon = null;
+    private String lastNotifSig = "";
+    private long lastNotifyMs = 0L;
 
     private long lastRxBytes = -1;
     private long lastTxBytes = -1;
@@ -79,7 +86,17 @@ public final class NetMonitorService extends Service {
     public static void sendAction(Context ctx, String action) {
         Intent i = new Intent(ctx, NetMonitorService.class);
         i.setAction(action);
-        ctx.startService(i);
+        try {
+            if (!ACTION_STOP.equals(action) && !LiveState.isRunning() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(i);
+            } else {
+                ctx.startService(i);
+            }
+        } catch (Throwable t) {
+            if (!ACTION_STOP.equals(action) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     @Override
@@ -97,6 +114,7 @@ public final class NetMonitorService extends Service {
         if (ACTION_STOP.equals(action)) {
             Prefs.setRunning(this, false);
             LiveState.setStatus(false, false);
+            foregroundStarted = false;
             stopAllTasks();
             stopForeground(true);
             stopSelf();
@@ -104,8 +122,10 @@ public final class NetMonitorService extends Service {
             return START_NOT_STICKY;
         }
 
+        ensureForeground();
+
         if (ACTION_UPDATE_ICON.equals(action)) {
-            updateNotification(LiveState.getLatest());
+            updateNotification(LiveState.getLatest(), true);
             return START_STICKY;
         }
 
@@ -116,9 +136,10 @@ public final class NetMonitorService extends Service {
                 prober.resetWindow();
                 LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
                 LiveState.setStatus(true, true);
-                updateNotification(LiveState.getLatest());
+                updateNotification(LiveState.getLatest(), true);
             } else {
                 LiveState.setStatus(true, false);
+                startSpeedLoop();
                 startWarmupCycle();
             }
             return START_STICKY;
@@ -126,7 +147,9 @@ public final class NetMonitorService extends Service {
 
         if (ACTION_PROBE_NOW.equals(action) || ACTION_RELOAD_CONFIG.equals(action)) {
             paused = false;
+            Prefs.setRunning(this, true);
             LiveState.setStatus(true, false);
+            startSpeedLoop();
             startWarmupCycle();
             return START_STICKY;
         }
@@ -136,18 +159,25 @@ public final class NetMonitorService extends Service {
         Prefs.setRunning(this, true);
         LiveState.setStatus(true, false);
 
-        Notification initial = buildNotification(LiveState.getLatest());
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } else {
-            startForeground(NOTIF_ID, initial);
-        }
-
         startSpeedLoop();
         startWarmupCycle();
         return START_STICKY;
+    }
+
+    private void ensureForeground() {
+        if (foregroundStarted) return;
+        try {
+            Notification initial = buildNotification(LiveState.getLatest());
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(NOTIF_ID, initial);
+            }
+            foregroundStarted = true;
+            lastNotifyMs = SystemClock.elapsedRealtime();
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -227,8 +257,8 @@ public final class NetMonitorService extends Service {
 
                 String transport = NetworkProber.detectTransport(this);
                 LiveState.updateSpeedOnly(currentRxBps, currentTxBps, transport);
-                updateNotification(LiveState.getLatest());
-            } catch (Exception ignored) {}
+                updateNotification(LiveState.getLatest(), false);
+            } catch (Throwable ignored) {}
         }, 1, 1, TimeUnit.SECONDS);
     }
 
@@ -245,7 +275,7 @@ public final class NetMonitorService extends Service {
         final long gen = prober.resetWindow();
         LiveState.resetAll();
         LiveState.setWarmup(LiveState.PHASE_CALCULATING, 5);
-        updateNotification(null);
+        updateNotification(null, true);
 
         // Countdown ticks: 4, 3, 2, 1 at t = 1s, 2s, 3s, 4s
         for (int s = 1; s <= 4; s++) {
@@ -253,7 +283,7 @@ public final class NetMonitorService extends Service {
             probeSchedule.add(scheduler.schedule(() -> {
                 if (paused || prober.getGeneration() != gen) return;
                 LiveState.setWarmup(LiveState.PHASE_CALCULATING, rem);
-                updateNotification(LiveState.getLatest());
+                updateNotification(LiveState.getLatest(), true);
             }, s, TimeUnit.SECONDS));
         }
 
@@ -269,7 +299,7 @@ public final class NetMonitorService extends Service {
         probeSchedule.add(scheduler.schedule(() -> {
             if (paused || prober.getGeneration() != gen) return;
             LiveState.setWarmup(LiveState.PHASE_NORMALISING, 0);
-            updateNotification(LiveState.getLatest());
+            updateNotification(LiveState.getLatest(), true);
         }, 5000L, TimeUnit.MILLISECONDS));
 
         // Stage 2: 10 more probes at 1/sec (t = 5s, 6s, ..., 14s) to fill full 20-probe window
@@ -284,7 +314,7 @@ public final class NetMonitorService extends Service {
         probeSchedule.add(scheduler.schedule(() -> {
             if (paused || prober.getGeneration() != gen) return;
             LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
-            updateNotification(LiveState.getLatest());
+            updateNotification(LiveState.getLatest(), true);
             startSteadyLoop(gen);
         }, 15000L, TimeUnit.MILLISECONDS));
     }
@@ -316,9 +346,9 @@ public final class NetMonitorService extends Service {
             if (res == null || paused || prober.getGeneration() != gen) return;
             LiveState.pushProbe(res);
             if (LiveState.getWarmupPhase() != LiveState.PHASE_CALCULATING) {
-                updateNotification(res);
+                updateNotification(res, false);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private synchronized void cancelProbeSchedule() {
@@ -353,13 +383,20 @@ public final class NetMonitorService extends Service {
         }
     }
 
-    private void updateNotification(ProbeResult res) {
+    private synchronized void updateNotification(ProbeResult res, boolean force) {
         try {
+            long now = SystemClock.elapsedRealtime();
+            if (!force && (now - lastNotifyMs) < 850L) {
+                return;
+            }
+            Notification n = buildNotification(res);
+            if (n == null) return;
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
-                nm.notify(NOTIF_ID, buildNotification(res));
+                nm.notify(NOTIF_ID, n);
+                lastNotifyMs = now;
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private static CharSequence mono(String s) {
@@ -517,6 +554,11 @@ public final class NetMonitorService extends Service {
             }
         }
 
+        String key = top + "|" + sub;
+        if (cachedIcon != null && key.equals(lastIconKey)) {
+            return cachedIcon;
+        }
+
         Bitmap bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -531,7 +573,9 @@ public final class NetMonitorService extends Service {
         p.setTextSize(17f);
         c.drawText(sub, 32f, 58f, p);
 
-        return Icon.createWithBitmap(bmp);
+        cachedIcon = Icon.createWithBitmap(bmp);
+        lastIconKey = key;
+        return cachedIcon;
     }
 
     private static String formatIconMs(int ms) {

@@ -40,6 +40,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     // Header & Hero views
     private TextView tvTransport;
+    private Button btnRefresh;
     private Button btnPauseResume;
     private Button btnExit;
     private TextView tvScore;
@@ -76,6 +77,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnSpeedTotal;
     private Button btnSpeedSep;
     private Button btnSpeedOff;
+    private Button btnSpeedAvg1;
     private Button btnSpeedAvg2;
     private Button btnSpeedAvg3;
 
@@ -94,6 +96,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     protected void onStart() {
         super.onStart();
         LiveState.addListener(this);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (Prefs.wasRunning(this) && !LiveState.isRunning()) {
+            NetMonitorService.startService(this);
+        }
     }
 
     @Override
@@ -149,7 +159,16 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         tvTransport = makeText("Detecting network…", 12, 0xFF94A3B8, false);
         titleCol.addView(tvTransport);
 
-        btnPauseResume = makePillButton("PAUSE", 0xFF0284C7, 0xFFFFFFFF);
+        btnRefresh = makePillButton("↻", 0xFF0284C7, 0xFFFFFFFF);
+        btnRefresh.setPadding(dp(12), dp(8), dp(12), dp(8));
+        btnRefresh.setOnClickListener(v -> {
+            requestNotificationPermissionIfNeeded();
+            NetMonitorService.sendAction(this, NetMonitorService.ACTION_PROBE_NOW);
+        });
+        topBar.addView(btnRefresh, lpWrapWrap(0, 0, dp(5), 0));
+
+        btnPauseResume = makePillButton("PAUSE", 0xFFD97706, 0xFFFFFFFF);
+        btnPauseResume.setPadding(dp(11), dp(8), dp(11), dp(8));
         btnPauseResume.setOnClickListener(v -> {
             if (!LiveState.isRunning()) {
                 requestNotificationPermissionIfNeeded();
@@ -158,9 +177,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 NetMonitorService.sendAction(this, NetMonitorService.ACTION_PAUSE_TOGGLE);
             }
         });
-        topBar.addView(btnPauseResume, lpWrapWrap(0, 0, dp(6), 0));
+        topBar.addView(btnPauseResume, lpWrapWrap(0, 0, dp(5), 0));
 
         btnExit = makePillButton("EXIT", 0xFFDC2626, 0xFFFFFFFF);
+        btnExit.setPadding(dp(11), dp(8), dp(11), dp(8));
         btnExit.setOnClickListener(v -> {
             NetMonitorService.sendAction(this, NetMonitorService.ACTION_STOP);
             finishAffinity();
@@ -414,17 +434,21 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         spdModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         spdModeRow.addView(btnSpeedOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
 
-        // Notification Speed Averaging Window (2s vs 3s)
+        // Notification Speed Averaging Window (Instant / 2s / 3s default)
         cfgCard.addView(makeText("Notification Speed Normalization", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout spdAvgRow = new LinearLayout(this);
         spdAvgRow.setOrientation(LinearLayout.HORIZONTAL);
         cfgCard.addView(spdAvgRow, lpMatchWrap(0, 0, 0, 0));
 
+        btnSpeedAvg1 = makeChoiceButton("Instant");
+        btnSpeedAvg1.setOnClickListener(v -> setNotifSpeedAvg(1));
         btnSpeedAvg2 = makeChoiceButton("2s avg");
         btnSpeedAvg2.setOnClickListener(v -> setNotifSpeedAvg(2));
         btnSpeedAvg3 = makeChoiceButton("3s avg");
         btnSpeedAvg3.setOnClickListener(v -> setNotifSpeedAvg(3));
 
+        spdAvgRow.addView(btnSpeedAvg1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         spdAvgRow.addView(btnSpeedAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         spdAvgRow.addView(btnSpeedAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -549,6 +573,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         styleChoice(btnSpeedOff, Prefs.SPEED_OFF.equals(spdMode));
 
         int avgSec = Prefs.getNotifSpeedAvgSec(this);
+        styleChoice(btnSpeedAvg1, avgSec == 1);
         styleChoice(btnSpeedAvg2, avgSec == 2);
         styleChoice(btnSpeedAvg3, avgSec == 3);
 
@@ -668,7 +693,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 tvScore.setTextColor(0xFF94A3B8);
                 tvGrade.setText("PAUSED");
                 tvGrade.setTextColor(0xFF94A3B8);
-                tvNetStatus.setText("Probing paused — tap RESUME to restart");
+                tvNetStatus.setVisibility(View.VISIBLE);
+                tvNetStatus.setText("Tap RESUME to restart");
                 tvNetStatus.setTextColor(0xFF64748B);
                 tvTcpVal.setText("-- ms");
                 tvTcpVal.setTextColor(0xFF64748B);
@@ -693,6 +719,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 tvScore.setTextColor(0xFF38BDF8);
                 tvGrade.setText("CALCULATING " + Math.max(1, calcSec));
                 tvGrade.setTextColor(0xFF38BDF8);
+                tvNetStatus.setVisibility(View.VISIBLE);
                 tvNetStatus.setText("Collecting 10 probes (2/sec)…");
                 tvNetStatus.setTextColor(0xFF94A3B8);
                 tvTcpVal.setText("-- ms");
@@ -724,9 +751,20 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             tvScore.setTextColor(color);
             tvGrade.setText(latest.qualityGrade);
             tvGrade.setTextColor(color);
-            String statusPrefix = phase == LiveState.PHASE_NORMALISING ? "Normalising • " : "";
-            tvNetStatus.setText(statusPrefix + latest.netStatus + (latest.dnsPoisoned ? " (" + latest.resolvedIp + ")" : ""));
-            tvNetStatus.setTextColor(latest.dnsPoisoned || "INTRANET".equals(latest.qualityGrade) ? 0xFFEF4444 : 0xFF94A3B8);
+
+            // Keep only the upper grade label (EXCELLENT/GOOD/FAIR/POOR/OFFLINE); hide lower subtitle
+            // unless actively Normalising or DNS poisoned.
+            if (phase == LiveState.PHASE_NORMALISING) {
+                tvNetStatus.setVisibility(View.VISIBLE);
+                tvNetStatus.setText("Normalising…");
+                tvNetStatus.setTextColor(0xFF94A3B8);
+            } else if (latest.dnsPoisoned) {
+                tvNetStatus.setVisibility(View.VISIBLE);
+                tvNetStatus.setText("DNS Poisoned (" + latest.resolvedIp + ")");
+                tvNetStatus.setTextColor(0xFFEF4444);
+            } else {
+                tvNetStatus.setVisibility(View.GONE);
+            }
 
             tvTcpVal.setText(latest.tcpSuccess ? (latest.tcpMs + " ms") : "FAIL");
             tvTcpVal.setTextColor(latest.tcpSuccess ? 0xFF38BDF8 : 0xFFEF4444);

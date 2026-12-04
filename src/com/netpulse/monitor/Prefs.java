@@ -88,11 +88,13 @@ public final class Prefs {
 
     public static int getNotifSpeedAvgSec(Context ctx) {
         int v = sp(ctx).getInt(KEY_SPEED_AVG_SEC, 3);
-        return (v == 2) ? 2 : 3;
+        if (v == 1 || v == 2 || v == 3) return v;
+        return 3;
     }
 
     public static void setNotifSpeedAvgSec(Context ctx, int sec) {
-        sp(ctx).edit().putInt(KEY_SPEED_AVG_SEC, sec == 2 ? 2 : 3).apply();
+        int clean = (sec == 1 || sec == 2) ? sec : 3;
+        sp(ctx).edit().putInt(KEY_SPEED_AVG_SEC, clean).apply();
     }
 
     public static int getBurstMb(Context ctx) {
