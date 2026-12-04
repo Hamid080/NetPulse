@@ -92,6 +92,7 @@ public final class NetMonitorService extends Service {
             stopLoops();
             stopForeground(true);
             stopSelf();
+            LiveState.requestExit();
             return START_NOT_STICKY;
         }
 
@@ -292,24 +293,24 @@ public final class NetMonitorService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         String speedPart = "↓" + ProbeResult.formatFixedSpeed(currentRxBps)
-                + "  ↑" + ProbeResult.formatFixedSpeed(currentTxBps);
+                + " ↑" + ProbeResult.formatFixedSpeed(currentTxBps);
 
         String titleStr;
         String expandedStr;
         int accentColor = 0xFF38BDF8;
 
         if (res == null) {
-            titleStr = "⚪  --%   " + speedPart;
-            expandedStr = "TCPing   -- ms\nReal     -- ms\nJitter   -- ms\nLoss     -- %";
+            titleStr = "⚪ --% " + speedPart;
+            expandedStr = "TCPing   -- ms\nRD       -- ms\nJitter   -- ms\nLoss     -- %";
         } else {
             int displayScore = res.avg3Score;
             String dot = paused ? "⏸" : scoreDot(displayScore, res.qualityGrade);
             accentColor = scoreColor(displayScore, res.qualityGrade);
 
             // Collapsed header: ONLY color dot + fixed-width percent + fixed-width 3s avg speed
-            titleStr = String.format(Locale.US, "%s %3d%%   %s", dot, displayScore, speedPart);
+            titleStr = String.format(Locale.US, "%s%3d%% %s", dot, displayScore, speedPart);
 
-            // Expanded body: ONLY 3-probe avg TCPing, Real Delay, Jitter + 20-probe Loss (fixed width)
+            // Expanded body: ONLY 3-probe avg TCPing, RD, Jitter + 20-probe Loss (fixed width)
             String tcpVal = res.avg3TcpMs > 0
                     ? String.format(Locale.US, "%4d ms", res.avg3TcpMs)
                     : "   FAIL";
@@ -322,7 +323,7 @@ public final class NetMonitorService extends Service {
                 String realVal = res.avg3RealMs > 0
                         ? String.format(Locale.US, "%4d ms", res.avg3RealMs)
                         : "   FAIL";
-                sb.append("Real    ").append(realVal).append('\n');
+                sb.append("RD      ").append(realVal).append('\n');
             }
             sb.append("Jitter  ").append(jitVal).append('\n');
             sb.append("Loss    ").append(lossVal);
@@ -336,15 +337,17 @@ public final class NetMonitorService extends Service {
         b.setSmallIcon(buildStatusBarIcon(res))
                 .setColor(accentColor)
                 .setContentTitle(mono(titleStr))
+                .setContentText("")
                 .setStyle(new Notification.BigTextStyle().bigText(mono(expandedStr)))
+                .setSortKey("zzzz_netpulse")
                 .setContentIntent(contentPi)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .addAction(new Notification.Action.Builder(null, "Test Now", probeNowPi).build())
+                .addAction(new Notification.Action.Builder(null, "Refresh", probeNowPi).build())
                 .addAction(new Notification.Action.Builder(null, paused ? "Resume" : "Pause", pausePi).build())
-                .addAction(new Notification.Action.Builder(null, "Stop", stopPi).build());
+                .addAction(new Notification.Action.Builder(null, "Exit", stopPi).build());
 
         return b.build();
     }
@@ -374,7 +377,7 @@ public final class NetMonitorService extends Service {
                 } else {
                     if (res.realAttempted && res.avg3RealMs > 0) {
                         top = formatIconMs(res.avg3RealMs);
-                        sub = "ms";
+                        sub = "RD";
                     } else if (res.avg3TcpMs > 0) {
                         top = formatIconMs(res.avg3TcpMs);
                         sub = "TCP";

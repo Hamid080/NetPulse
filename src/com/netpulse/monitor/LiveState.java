@@ -7,6 +7,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class LiveState {
     public interface Listener {
         void onStateUpdated(ProbeResult latest, List<ProbeResult> history, boolean running, boolean paused);
+        default void onExitRequested() {}
     }
 
     private static final int MAX_HISTORY = 60;
@@ -69,6 +70,12 @@ public final class LiveState {
 
     public static void removeListener(Listener l) {
         listeners.remove(l);
+    }
+
+    public static void requestExit() {
+        for (Listener l : listeners) {
+            l.onExitRequested();
+        }
     }
 
     private static void notifyAllListeners() {

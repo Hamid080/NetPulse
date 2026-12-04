@@ -143,10 +143,11 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         tvTransport = makeText("Detecting network…", 12, 0xFF94A3B8, false);
         titleCol.addView(tvTransport);
 
-        btnToggleService = makePillButton("STOP", 0xFFEF4444, 0xFFFFFFFF);
+        btnToggleService = makePillButton("EXIT", 0xFFEF4444, 0xFFFFFFFF);
         btnToggleService.setOnClickListener(v -> {
             if (LiveState.isRunning()) {
                 NetMonitorService.sendAction(this, NetMonitorService.ACTION_STOP);
+                finishAffinity();
             } else {
                 requestNotificationPermissionIfNeeded();
                 NetMonitorService.startService(this);
@@ -490,9 +491,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     }
 
     @Override
+    public void onExitRequested() {
+        runOnUiThread(this::finishAffinity);
+    }
+
+    @Override
     public void onStateUpdated(ProbeResult latest, List<ProbeResult> history, boolean running, boolean paused) {
         runOnUiThread(() -> {
-            btnToggleService.setText(running ? "STOP" : "START");
+            btnToggleService.setText(running ? "EXIT" : "START");
             btnToggleService.setBackground(makeRoundedBg(running ? 0xFFDC2626 : 0xFF16A34A, 0, dp(20)));
 
             sparklineView.setSamples(history);

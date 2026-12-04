@@ -129,22 +129,28 @@ public final class ProbeResult {
         }
     }
 
-    /** Strictly 4 characters wide so numbers never shift horizontally in monospace. */
+    /** Strictly 6 characters wide, never shows Bytes: 0, <0.01K, 0.01K..999K, 1.00M..999M. */
     public static String formatFixedSpeed(long bytesPerSec) {
-        if (bytesPerSec < 0) bytesPerSec = 0;
-        if (bytesPerSec < 1000) {
-            return String.format(java.util.Locale.US, "%3dB", bytesPerSec);
-        } else if (bytesPerSec < 1024L * 1000L) {
-            long kb = Math.max(1, Math.round(bytesPerSec / 1024.0));
-            if (kb >= 1000) return "1.0M";
-            return String.format(java.util.Locale.US, "%3dK", kb);
+        if (bytesPerSec <= 0) {
+            return "     0";
+        }
+        double kb = bytesPerSec / 1024.0;
+        if (kb < 0.01) {
+            return "<0.01K";
+        } else if (kb < 9.995) {
+            return String.format(java.util.Locale.US, "%5.2fK", kb);
+        } else if (kb < 99.95) {
+            return String.format(java.util.Locale.US, "%5.1fK", kb);
+        } else if (kb < 999.5) {
+            return String.format(java.util.Locale.US, "%5.0fK", kb);
         } else {
             double mb = bytesPerSec / (1024.0 * 1024.0);
-            if (mb < 9.95) {
-                return String.format(java.util.Locale.US, "%3.1fM", mb);
+            if (mb < 9.995) {
+                return String.format(java.util.Locale.US, "%5.2fM", mb);
+            } else if (mb < 99.95) {
+                return String.format(java.util.Locale.US, "%5.1fM", mb);
             } else {
-                long mInt = Math.min(999, Math.round(mb));
-                return String.format(java.util.Locale.US, "%3dM", mInt);
+                return String.format(java.util.Locale.US, "%5.0fM", Math.min(999.0, mb));
             }
         }
     }
