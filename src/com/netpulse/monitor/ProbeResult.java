@@ -23,6 +23,12 @@ public final class ProbeResult {
     public final int maxTcpMs;
     public final int avgRealMs;
 
+    // 3-probe rolling averages for steady notification display
+    public final int avg3TcpMs;
+    public final int avg3RealMs;
+    public final int avg3JitterMs;
+    public final int avg3Score;
+
     public final long rxBytesPerSec;
     public final long txBytesPerSec;
 
@@ -51,6 +57,10 @@ public final class ProbeResult {
             int minTcpMs,
             int maxTcpMs,
             int avgRealMs,
+            int avg3TcpMs,
+            int avg3RealMs,
+            int avg3JitterMs,
+            int avg3Score,
             long rxBytesPerSec,
             long txBytesPerSec,
             int qualityScore,
@@ -77,6 +87,10 @@ public final class ProbeResult {
         this.minTcpMs = minTcpMs;
         this.maxTcpMs = maxTcpMs;
         this.avgRealMs = avgRealMs;
+        this.avg3TcpMs = avg3TcpMs;
+        this.avg3RealMs = avg3RealMs;
+        this.avg3JitterMs = avg3JitterMs;
+        this.avg3Score = avg3Score;
         this.rxBytesPerSec = rxBytesPerSec;
         this.txBytesPerSec = txBytesPerSec;
         this.qualityScore = qualityScore;
@@ -94,6 +108,7 @@ public final class ProbeResult {
                 realAttempted, realSuccess, realDelayMs, dnsMs, httpStatus,
                 jitterMs, tcpJitterMs, lossPercent,
                 avgTcpMs, minTcpMs, maxTcpMs, avgRealMs,
+                avg3TcpMs, avg3RealMs, avg3JitterMs, avg3Score,
                 rxBps, txBps,
                 qualityScore, qualityGrade, netStatus,
                 transport != null ? transport : transportLabel,
@@ -111,6 +126,26 @@ public final class ProbeResult {
         } else {
             double mb = bytesPerSec / (1024.0 * 1024.0);
             return String.format("%.2f MB/s", mb);
+        }
+    }
+
+    /** Strictly 4 characters wide so numbers never shift horizontally in monospace. */
+    public static String formatFixedSpeed(long bytesPerSec) {
+        if (bytesPerSec < 0) bytesPerSec = 0;
+        if (bytesPerSec < 1000) {
+            return String.format(java.util.Locale.US, "%3dB", bytesPerSec);
+        } else if (bytesPerSec < 1024L * 1000L) {
+            long kb = Math.max(1, Math.round(bytesPerSec / 1024.0));
+            if (kb >= 1000) return "1.0M";
+            return String.format(java.util.Locale.US, "%3dK", kb);
+        } else {
+            double mb = bytesPerSec / (1024.0 * 1024.0);
+            if (mb < 9.95) {
+                return String.format(java.util.Locale.US, "%3.1fM", mb);
+            } else {
+                long mInt = Math.min(999, Math.round(mb));
+                return String.format(java.util.Locale.US, "%3dM", mInt);
+            }
         }
     }
 

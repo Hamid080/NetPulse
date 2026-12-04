@@ -70,10 +70,14 @@ public final class NetworkProber {
     }
 
     private final Deque<Sample> window = new ArrayDeque<>();
+    private final Deque<Integer> recentJitters = new ArrayDeque<>();
+    private final Deque<Integer> recentScores = new ArrayDeque<>();
     private String lastTargetKey = "";
 
     public synchronized void resetWindow() {
         window.clear();
+        recentJitters.clear();
+        recentScores.clear();
     }
 
     public static ParsedTarget parseTarget(String input) {
@@ -195,6 +199,8 @@ public final class NetworkProber {
         synchronized (this) {
             if (!key.equals(lastTargetKey)) {
                 window.clear();
+                recentJitters.clear();
+                recentScores.clear();
                 lastTargetKey = key;
             }
         }
@@ -311,6 +317,9 @@ public final class NetworkProber {
         int minTcpMs;
         int maxTcpMs;
         int avgRealMs;
+        int avg3TcpMs;
+        int avg3RealMs;
+        int avg3JitterMs;
 
         synchronized (this) {
             window.addLast(new Sample(overallSuccess, tcpOk ? tcpMs : -1, realOk ? realMs : -1));
@@ -327,6 +336,11 @@ public final class NetworkProber {
             int realCount = 0, realSum = 0;
             int prevReal = -1, realDiffSum = 0, realDiffCount = 0;
 
+            int idx = 0;
+            int startLast3 = Math.max(0, total - 3);
+            int tcp3Count = 0, tcp3Sum = 0;
+            int real3Count = 0, real3Sum = 0;
+
             for (Sample s : window) {
                 if (!s.overallSuccess) fails++;
                 if (s.tcpMs > 0) {
@@ -339,6 +353,10 @@ public final class NetworkProber {
                         tcpDiffCount++;
                     }
                     prevTcp = s.tcpMs;
+                    if (idx >= startLast3) {
+                        tcp3Count++;
+                        tcp3Sum += s.tcpMs;
+                    }
                 }
                 if (s.realMs > 0) {
                     realCount++;
@@ -348,7 +366,12 @@ public final class NetworkProber {
                         realDiffCount++;
                     }
                     prevReal = s.realMs;
+                    if (idx >= startLast3) {
+                        real3Count++;
+                        real3Sum += s.realMs;
+                    }
                 }
+                idx++;
             }
 
             lossPercent = total == 0 ? 0 : Math.round((fails * 100f) / total);
@@ -356,9 +379,17 @@ public final class NetworkProber {
             minTcpMs = tcpCount == 0 ? -1 : tMin;
             maxTcpMs = tcpCount == 0 ? -1 : tMax;
             avgRealMs = realCount == 0 ? -1 : Math.round((float) realSum / realCount);
+            avg3TcpMs = tcp3Count == 0 ? -1 : Math.round((float) tcp3Sum / tcp3Count);
+            avg3RealMs = real3Count == 0 ? -1 : Math.round((float) real3Sum / real3Count);
             tcpJitterMs = tcpDiffCount == 0 ? 0 : Math.round((float) tcpDiffSum / tcpDiffCount);
             int realJitterMs = realDiffCount == 0 ? 0 : Math.round((float) realDiffSum / realDiffCount);
             jitterMs = (doReal && realDiffCount > 0) ? realJitterMs : tcpJitterMs;
+
+            recentJitters.addLast(jitterMs);
+            while (recentJitters.size() > 3) recentJitters.removeFirst();
+            int jSum = 0;
+            for (int j : recentJitters) jSum += j;
+            avg3JitterMs = recentJitters.isEmpty() ? jitterMs : Math.round((float) jSum / recentJitters.size());
         }
 
         // Compute Quality Score (0..100) and Internet Status
@@ -440,6 +471,20 @@ public final class NetworkProber {
             }
         }
 
+        int avg3Score;
+        synchronized (this) {
+            if ("No Network".equals(transport)) {
+                recentScores.clear();
+                avg3Score = 0;
+            } else {
+                recentScores.addLast(score);
+                while (recentScores.size() > 3) recentScores.removeFirst();
+                int sSum = 0;
+                for (int sc : recentScores) sSum += sc;
+                avg3Score = recentScores.isEmpty() ? score : Math.round((float) sSum / recentScores.size());
+            }
+        }
+
         return new ProbeResult(
                 target.display(),
                 resolvedIp,
@@ -458,6 +503,10 @@ public final class NetworkProber {
                 minTcpMs,
                 maxTcpMs,
                 avgRealMs,
+                avg3TcpMs,
+                avg3RealMs,
+                avg3JitterMs,
+                avg3Score,
                 rxBps,
                 txBps,
                 score,

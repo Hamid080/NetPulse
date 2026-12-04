@@ -17,7 +17,11 @@ import android.graphics.drawable.Icon;
 import android.net.TrafficStats;
 import android.os.Build;
 import android.os.IBinder;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.TypefaceSpan;
 
+import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -46,6 +50,12 @@ public final class NetMonitorService extends Service {
     private long lastRxBytes = -1;
     private long lastTxBytes = -1;
     private long lastTrafficMs = 0;
+
+    // 3-second rolling window for steady speed display
+    private final long[] rxWindow = new long[3];
+    private final long[] txWindow = new long[3];
+    private int speedSamples = 0;
+    private int speedIdx = 0;
     private volatile long currentRxBps = 0;
     private volatile long currentTxBps = 0;
 
@@ -109,7 +119,6 @@ public final class NetMonitorService extends Service {
             return START_STICKY;
         }
 
-        // ACTION_START or restart by system
         paused = false;
         Prefs.setRunning(this, true);
         LiveState.setStatus(true, false);
@@ -146,6 +155,8 @@ public final class NetMonitorService extends Service {
         lastRxBytes = TrafficStats.getTotalRxBytes();
         lastTxBytes = TrafficStats.getTotalTxBytes();
         lastTrafficMs = System.currentTimeMillis();
+        speedSamples = 0;
+        speedIdx = 0;
 
         speedTask = scheduler.scheduleAtFixedRate(() -> {
             try {
@@ -154,20 +165,28 @@ public final class NetMonitorService extends Service {
                 long tx = TrafficStats.getTotalTxBytes();
                 long dt = Math.max(200L, now - lastTrafficMs);
 
-                if (lastRxBytes >= 0 && rx >= lastRxBytes) {
-                    currentRxBps = ((rx - lastRxBytes) * 1000L) / dt;
-                } else {
-                    currentRxBps = 0;
-                }
-                if (lastTxBytes >= 0 && tx >= lastTxBytes) {
-                    currentTxBps = ((tx - lastTxBytes) * 1000L) / dt;
-                } else {
-                    currentTxBps = 0;
-                }
+                long instRx = (lastRxBytes >= 0 && rx >= lastRxBytes)
+                        ? ((rx - lastRxBytes) * 1000L) / dt : 0;
+                long instTx = (lastTxBytes >= 0 && tx >= lastTxBytes)
+                        ? ((tx - lastTxBytes) * 1000L) / dt : 0;
 
                 lastRxBytes = rx;
                 lastTxBytes = tx;
                 lastTrafficMs = now;
+
+                // 3-second rolling average
+                rxWindow[speedIdx] = instRx;
+                txWindow[speedIdx] = instTx;
+                speedIdx = (speedIdx + 1) % 3;
+                if (speedSamples < 3) speedSamples++;
+
+                long rxSum = 0, txSum = 0;
+                for (int i = 0; i < speedSamples; i++) {
+                    rxSum += rxWindow[i];
+                    txSum += txWindow[i];
+                }
+                currentRxBps = rxSum / speedSamples;
+                currentTxBps = txSum / speedSamples;
 
                 String transport = NetworkProber.detectTransport(this);
                 LiveState.updateSpeedOnly(currentRxBps, currentTxBps, transport);
@@ -245,6 +264,12 @@ public final class NetMonitorService extends Service {
         } catch (Exception ignored) {}
     }
 
+    private static CharSequence mono(String s) {
+        SpannableString ss = new SpannableString(s);
+        ss.setSpan(new TypefaceSpan("monospace"), 0, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return ss;
+    }
+
     private Notification buildNotification(ProbeResult res) {
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -266,69 +291,42 @@ public final class NetMonitorService extends Service {
                 new Intent(this, NetMonitorService.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        String title;
-        String collapsed;
-        String expanded;
+        String speedPart = "↓" + ProbeResult.formatFixedSpeed(currentRxBps)
+                + "  ↑" + ProbeResult.formatFixedSpeed(currentTxBps);
+
+        String titleStr;
+        String expandedStr;
         int accentColor = 0xFF38BDF8;
 
         if (res == null) {
-            title = "NetPulse • Measuring…";
-            collapsed = "Probing " + Prefs.getTarget(this);
-            expanded = "Probing " + Prefs.getTarget(this) + "\nLive Speed: ↓ "
-                    + ProbeResult.formatSpeed(currentRxBps) + "  ↑ " + ProbeResult.formatSpeed(currentTxBps);
+            titleStr = "⚪  --%   " + speedPart;
+            expandedStr = "TCPing   -- ms\nReal     -- ms\nJitter   -- ms\nLoss     -- %";
         } else {
-            String dot = statusDot(res);
-            accentColor = statusColor(res);
-            String speedShort = "↓" + ProbeResult.formatCompactSpeed(res.rxBytesPerSec)
-                    + " ↑" + ProbeResult.formatCompactSpeed(res.txBytesPerSec);
+            int displayScore = res.avg3Score;
+            String dot = paused ? "⏸" : scoreDot(displayScore, res.qualityGrade);
+            accentColor = scoreColor(displayScore, res.qualityGrade);
 
-            if (paused) {
-                title = "⏸ PAUSED • " + speedShort;
-            } else if ("INTRANET".equals(res.qualityGrade)) {
-                title = dot + " " + res.netStatus + " • " + speedShort;
-            } else if ("OFFLINE".equals(res.qualityGrade)) {
-                title = dot + " OFFLINE • " + speedShort;
-            } else {
-                title = dot + " " + res.qualityScore + "% " + res.qualityGrade + " • " + speedShort;
-            }
+            // Collapsed header: ONLY color dot + fixed-width percent + fixed-width 3s avg speed
+            titleStr = String.format(Locale.US, "%s %3d%%   %s", dot, displayScore, speedPart);
 
-            String tcpStr = res.tcpSuccess ? (res.tcpMs + "ms") : "FAIL";
-            String realStr = res.realAttempted
-                    ? (res.realSuccess ? (res.realDelayMs + "ms") : "FAIL")
-                    : "off";
-
-            collapsed = "TCP " + tcpStr + " | Real " + realStr
-                    + " | Jit " + res.jitterMs + "ms | Loss " + res.lossPercent + "%";
+            // Expanded body: ONLY 3-probe avg TCPing, Real Delay, Jitter + 20-probe Loss (fixed width)
+            String tcpVal = res.avg3TcpMs > 0
+                    ? String.format(Locale.US, "%4d ms", res.avg3TcpMs)
+                    : "   FAIL";
+            String jitVal = String.format(Locale.US, "%4d ms", res.avg3JitterMs);
+            String lossVal = String.format(Locale.US, "%4d %%", res.lossPercent);
 
             StringBuilder sb = new StringBuilder();
-            sb.append("Status: ").append(res.netStatus)
-                    .append(" (").append(res.qualityScore).append("/100 ").append(res.qualityGrade).append(")")
-                    .append(" • ").append(res.transportLabel).append('\n');
-            sb.append("Target: ").append(res.targetDisplay);
-            if (res.resolvedIp != null && !res.resolvedIp.isEmpty()) {
-                sb.append(" [").append(res.resolvedIp).append("]");
-            }
-            sb.append('\n');
-            sb.append("TCPing: ").append(tcpStr);
-            if (res.avgTcpMs > 0) {
-                sb.append(" (avg ").append(res.avgTcpMs)
-                        .append(" / min ").append(res.minTcpMs)
-                        .append(" / max ").append(res.maxTcpMs).append(")");
-            }
-            sb.append('\n');
+            sb.append("TCPing  ").append(tcpVal).append('\n');
             if (res.realAttempted) {
-                sb.append("Real Delay: ").append(realStr);
-                if (res.avgRealMs > 0) sb.append(" (avg ").append(res.avgRealMs).append("ms)");
-                if (res.httpStatus > 0) sb.append(" HTTP ").append(res.httpStatus);
-                sb.append('\n');
+                String realVal = res.avg3RealMs > 0
+                        ? String.format(Locale.US, "%4d ms", res.avg3RealMs)
+                        : "   FAIL";
+                sb.append("Real    ").append(realVal).append('\n');
             }
-            sb.append("Jitter: ").append(res.jitterMs).append("ms  |  Loss: ").append(res.lossPercent).append("%\n");
-            sb.append("Speed: ↓ ").append(ProbeResult.formatSpeed(res.rxBytesPerSec))
-                    .append("   ↑ ").append(ProbeResult.formatSpeed(res.txBytesPerSec));
-            if (res.errorDetail != null && !res.errorDetail.isEmpty() && !res.realSuccess) {
-                sb.append("\nNote: ").append(res.errorDetail);
-            }
-            expanded = sb.toString();
+            sb.append("Jitter  ").append(jitVal).append('\n');
+            sb.append("Loss    ").append(lossVal);
+            expandedStr = sb.toString();
         }
 
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -337,9 +335,8 @@ public final class NetMonitorService extends Service {
 
         b.setSmallIcon(buildStatusBarIcon(res))
                 .setColor(accentColor)
-                .setContentTitle(title)
-                .setContentText(collapsed)
-                .setStyle(new Notification.BigTextStyle().bigText(expanded))
+                .setContentTitle(mono(titleStr))
+                .setStyle(new Notification.BigTextStyle().bigText(mono(expandedStr)))
                 .setContentIntent(contentPi)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -369,18 +366,17 @@ public final class NetMonitorService extends Service {
             } else {
                 String mode = Prefs.getIconMode(this);
                 if (Prefs.ICON_SCORE.equals(mode)) {
-                    top = String.valueOf(res.qualityScore);
-                    sub = "QUAL";
+                    top = String.valueOf(res.avg3Score);
+                    sub = "%";
                 } else if (Prefs.ICON_TCP_MS.equals(mode)) {
-                    top = res.tcpSuccess ? formatIconMs(res.tcpMs) : "ERR";
+                    top = res.avg3TcpMs > 0 ? formatIconMs(res.avg3TcpMs) : "ERR";
                     sub = "TCP";
                 } else {
-                    // Default: Real Delay if available, else TCPing
-                    if (res.realAttempted && res.realSuccess) {
-                        top = formatIconMs(res.realDelayMs);
+                    if (res.realAttempted && res.avg3RealMs > 0) {
+                        top = formatIconMs(res.avg3RealMs);
                         sub = "ms";
-                    } else if (res.tcpSuccess) {
-                        top = formatIconMs(res.tcpMs);
+                    } else if (res.avg3TcpMs > 0) {
+                        top = formatIconMs(res.avg3TcpMs);
                         sub = "TCP";
                     } else {
                         top = "ERR";
@@ -409,30 +405,21 @@ public final class NetMonitorService extends Service {
 
     private static String formatIconMs(int ms) {
         if (ms < 1000) return String.valueOf(ms);
-        return String.format("%.1fs", ms / 1000.0);
+        return String.format(Locale.US, "%.1fs", ms / 1000.0);
     }
 
-    private static String statusDot(ProbeResult res) {
-        switch (res.qualityGrade) {
-            case "EXCELLENT":
-            case "GOOD":
-                return "🟢";
-            case "FAIR":
-                return "🟡";
-            case "POOR":
-                return "🟠";
-            default:
-                return "🔴";
-        }
+    private static String scoreDot(int score, String grade) {
+        if ("INTRANET".equals(grade) || "OFFLINE".equals(grade) || score < 20) return "🔴";
+        if (score >= 65) return "🟢";
+        if (score >= 42) return "🟡";
+        return "🟠";
     }
 
-    private static int statusColor(ProbeResult res) {
-        switch (res.qualityGrade) {
-            case "EXCELLENT": return 0xFF22C55E;
-            case "GOOD":      return 0xFF4ADE80;
-            case "FAIR":      return 0xFFFACC15;
-            case "POOR":      return 0xFFFB923C;
-            default:          return 0xFFEF4444;
-        }
+    private static int scoreColor(int score, String grade) {
+        if ("INTRANET".equals(grade) || "OFFLINE".equals(grade) || score < 20) return 0xFFEF4444;
+        if (score >= 82) return 0xFF22C55E;
+        if (score >= 65) return 0xFF4ADE80;
+        if (score >= 42) return 0xFFFACC15;
+        return 0xFFFB923C;
     }
 }
