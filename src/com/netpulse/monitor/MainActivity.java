@@ -2,9 +2,9 @@ package com.netpulse.monitor;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -27,6 +27,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,7 +40,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     // Header & Hero views
     private TextView tvTransport;
-    private Button btnToggleService;
+    private Button btnPauseResume;
+    private Button btnExit;
     private TextView tvScore;
     private TextView tvGrade;
     private TextView tvNetStatus;
@@ -53,6 +55,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private TextView tvTargetInfo;
     private SparklineView sparklineView;
 
+    // Speed burst & diagnostics views
+    private final int[] burstSizes = new int[]{1, 2, 3, 5, 10, 25, 50, 100};
+    private final List<Button> burstSizeButtons = new ArrayList<>();
+    private Button btnDownloadBurst;
+    private Button btnUploadBurst;
+    private Button btnCheckIp;
+    private TextView tvDiagOutput;
+
     // Config views
     private EditText etTarget;
     private LinearLayout presetsContainer;
@@ -60,14 +70,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnModeTcp;
     private final List<Button> intervalButtons = new ArrayList<>();
     private final int[] intervals = new int[]{2, 3, 5, 10, 15};
+    private Button btnIconScore;
     private Button btnIconReal;
     private Button btnIconTcp;
-    private Button btnIconScore;
-
-    // Diagnostics views
-    private Button btnCheckIp;
-    private Button btnSpeedTest;
-    private TextView tvDiagOutput;
+    private Button btnSpeedTotal;
+    private Button btnSpeedSep;
+    private Button btnSpeedOff;
+    private Button btnSpeedAvg2;
+    private Button btnSpeedAvg3;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -75,7 +85,6 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         buildUi();
         requestNotificationPermissionIfNeeded();
 
-        // Auto-start monitoring on first launch so user gets live notification right away
         if (!LiveState.isRunning()) {
             NetMonitorService.startService(this);
         }
@@ -126,7 +135,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         scroll.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 1. TOP BAR
+        // 1. TOP BAR (Title + Pause/Resume + Exit)
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -134,26 +143,29 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        topBar.addView(titleCol, titleLp);
+        topBar.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView tvApp = makeText("NetPulse", 22, 0xFFF8FAFC, true);
-        titleCol.addView(tvApp);
-
+        titleCol.addView(makeText("NetPulse", 22, 0xFFF8FAFC, true));
         tvTransport = makeText("Detecting network…", 12, 0xFF94A3B8, false);
         titleCol.addView(tvTransport);
 
-        btnToggleService = makePillButton("EXIT", 0xFFEF4444, 0xFFFFFFFF);
-        btnToggleService.setOnClickListener(v -> {
-            if (LiveState.isRunning()) {
-                NetMonitorService.sendAction(this, NetMonitorService.ACTION_STOP);
-                finishAffinity();
-            } else {
+        btnPauseResume = makePillButton("PAUSE", 0xFF0284C7, 0xFFFFFFFF);
+        btnPauseResume.setOnClickListener(v -> {
+            if (!LiveState.isRunning()) {
                 requestNotificationPermissionIfNeeded();
                 NetMonitorService.startService(this);
+            } else {
+                NetMonitorService.sendAction(this, NetMonitorService.ACTION_PAUSE_TOGGLE);
             }
         });
-        topBar.addView(btnToggleService);
+        topBar.addView(btnPauseResume, lpWrapWrap(0, 0, dp(6), 0));
+
+        btnExit = makePillButton("EXIT", 0xFFDC2626, 0xFFFFFFFF);
+        btnExit.setOnClickListener(v -> {
+            NetMonitorService.sendAction(this, NetMonitorService.ACTION_STOP);
+            finishAffinity();
+        });
+        topBar.addView(btnExit);
 
         // 2. HERO QUALITY CARD
         LinearLayout hero = makeCard();
@@ -191,8 +203,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         row1.addView(makeMetricBox("TCPing (SYN-ACK)", tvTcpVal, tvTcpSub),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        View sp1 = new View(this);
-        row1.addView(sp1, new LinearLayout.LayoutParams(dp(8), 1));
+        row1.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
 
         tvRealVal = makeText("-- ms", 20, 0xFFF59E0B, true);
         tvRealSub = makeText("TLS + HTTP TTFB", 11, 0xFF64748B, false);
@@ -207,8 +218,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         row2.addView(makeMetricBox("Jitter", tvJitterVal, makeText("stability", 11, 0xFF64748B, false)),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        View sp2 = new View(this);
-        row2.addView(sp2, new LinearLayout.LayoutParams(dp(8), 1));
+        row2.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
 
         tvLossVal = makeText("-- %", 20, 0xFF4ADE80, true);
         row2.addView(makeMetricBox("Probe Loss", tvLossVal, makeText("last 20 probes", 11, 0xFF64748B, false)),
@@ -235,7 +245,60 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         sparklineView = new SparklineView(this);
         graphCard.addView(sparklineView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
 
-        // 4. TARGET & SETTINGS CARD
+        // 4. SPEED BURST & IP TOOLS CARD (before Target & Notification settings)
+        LinearLayout toolsCard = makeCard();
+        root.addView(toolsCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        toolsCard.addView(makeText("Speed Burst & Exit IP", 13, 0xFFE2E8F0, true),
+                lpMatchWrap(0, 0, 0, dp(8)));
+
+        toolsCard.addView(makeText("Burst Size (MB)", 12, 0xFF94A3B8, true),
+                lpMatchWrap(0, 0, 0, dp(6)));
+
+        HorizontalScrollView burstScroll = new HorizontalScrollView(this);
+        burstScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout burstRow = new LinearLayout(this);
+        burstRow.setOrientation(LinearLayout.HORIZONTAL);
+        burstScroll.addView(burstRow);
+        toolsCard.addView(burstScroll, lpMatchWrap(0, 0, 0, dp(10)));
+
+        burstSizeButtons.clear();
+        for (int i = 0; i < burstSizes.length; i++) {
+            final int mb = burstSizes[i];
+            Button b = makeChoiceButton(mb + "M");
+            b.setPadding(dp(12), dp(7), dp(12), dp(7));
+            b.setOnClickListener(v -> {
+                Prefs.setBurstMb(this, mb);
+                refreshConfigButtons();
+            });
+            burstSizeButtons.add(b);
+            burstRow.addView(b, lpWrapWrap(0, 0, dp(6), 0));
+        }
+
+        LinearLayout burstBtns = new LinearLayout(this);
+        burstBtns.setOrientation(LinearLayout.HORIZONTAL);
+        toolsCard.addView(burstBtns, lpMatchWrap(0, 0, 0, dp(8)));
+
+        btnDownloadBurst = makePillButton("↓ Download (3MB)", 0xFF1E293B, 0xFF4ADE80);
+        btnDownloadBurst.setOnClickListener(v -> runDownloadBurst());
+        burstBtns.addView(btnDownloadBurst, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        burstBtns.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+
+        btnUploadBurst = makePillButton("↑ Upload (3MB)", 0xFF1E293B, 0xFFF59E0B);
+        btnUploadBurst.setOnClickListener(v -> runUploadBurst());
+        burstBtns.addView(btnUploadBurst, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnCheckIp = makePillButton("Check Exit IP / Mullvad", 0xFF1E293B, 0xFF38BDF8);
+        btnCheckIp.setOnClickListener(v -> runIpCheck());
+        toolsCard.addView(btnCheckIp, lpMatchWrap(0, 0, 0, dp(8)));
+
+        tvDiagOutput = makeText("Choose burst size (1–100 MB) and tap Download, Upload, or Check Exit IP.", 12, 0xFF94A3B8, false);
+        tvDiagOutput.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tvDiagOutput.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
+        toolsCard.addView(tvDiagOutput);
+
+        // 5. TARGET, PROBE & NOTIFICATION SETTINGS CARD
         LinearLayout cfgCard = makeCard();
         root.addView(cfgCard, lpMatchWrap(0, 0, 0, dp(12)));
 
@@ -261,10 +324,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         Button btnApply = makePillButton("Apply", 0xFF0284C7, 0xFFFFFFFF);
         btnApply.setOnClickListener(v -> applyTarget(etTarget.getText().toString()));
-        LinearLayout.LayoutParams applyLp = lpWrapWrap(dp(8), 0, 0, 0);
-        inputRow.addView(btnApply, applyLp);
+        inputRow.addView(btnApply, lpWrapWrap(dp(8), 0, 0, 0));
 
-        // Presets horizontal strip
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
         presetsContainer = new LinearLayout(this);
@@ -286,7 +347,6 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             if (LiveState.isRunning()) NetMonitorService.sendAction(this, NetMonitorService.ACTION_RELOAD_CONFIG);
         });
         modeRow.addView(btnModeFull, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
-
         modeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
 
         btnModeTcp = makeChoiceButton("TCPing Only");
@@ -316,11 +376,11 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             intRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
 
-        // Status Bar Icon Metric (Health % is primary default)
+        // Status Bar Live Icon (Health % default)
         cfgCard.addView(makeText("Status Bar Live Icon", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout iconRow = new LinearLayout(this);
         iconRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(iconRow, lpMatchWrap(0, 0, 0, 0));
+        cfgCard.addView(iconRow, lpMatchWrap(0, 0, 0, dp(10)));
 
         btnIconScore = makeChoiceButton("Health %");
         btnIconScore.setOnClickListener(v -> setIconPref(Prefs.ICON_SCORE));
@@ -335,37 +395,56 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         iconRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         iconRow.addView(btnIconTcp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Notification Speed Mode (Total default / Separate / Off)
+        cfgCard.addView(makeText("Notification Speed Display", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout spdModeRow = new LinearLayout(this);
+        spdModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        cfgCard.addView(spdModeRow, lpMatchWrap(0, 0, 0, dp(10)));
+
+        btnSpeedTotal = makeChoiceButton("Total ↕");
+        btnSpeedTotal.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_TOTAL));
+        btnSpeedSep = makeChoiceButton("Separate ↓↑");
+        btnSpeedSep.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_SEPARATE));
+        btnSpeedOff = makeChoiceButton("Off");
+        btnSpeedOff.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_OFF));
+
+        spdModeRow.addView(btnSpeedTotal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spdModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        spdModeRow.addView(btnSpeedSep, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        spdModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        spdModeRow.addView(btnSpeedOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
+
+        // Notification Speed Averaging Window (2s vs 3s)
+        cfgCard.addView(makeText("Notification Speed Normalization", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout spdAvgRow = new LinearLayout(this);
+        spdAvgRow.setOrientation(LinearLayout.HORIZONTAL);
+        cfgCard.addView(spdAvgRow, lpMatchWrap(0, 0, 0, 0));
+
+        btnSpeedAvg2 = makeChoiceButton("2s avg");
+        btnSpeedAvg2.setOnClickListener(v -> setNotifSpeedAvg(2));
+        btnSpeedAvg3 = makeChoiceButton("3s avg");
+        btnSpeedAvg3.setOnClickListener(v -> setNotifSpeedAvg(3));
+
+        spdAvgRow.addView(btnSpeedAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        spdAvgRow.addView(btnSpeedAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         refreshConfigButtons();
 
-        // 5. DIAGNOSTICS & SYSTEM CARD
-        LinearLayout diagCard = makeCard();
-        root.addView(diagCard, lpMatchWrap(0, 0, 0, dp(12)));
+        // 6. BACKGROUND & AUTOSTART CARD (at the end)
+        LinearLayout bgCard = makeCard();
+        root.addView(bgCard, lpMatchWrap(0, 0, 0, dp(12)));
 
-        diagCard.addView(makeText("On-Demand Tools & Background", 13, 0xFFE2E8F0, true),
+        bgCard.addView(makeText("Background & Autostart (MIUI / Android)", 13, 0xFFE2E8F0, true),
                 lpMatchWrap(0, 0, 0, dp(8)));
 
-        LinearLayout diagBtns = new LinearLayout(this);
-        diagBtns.setOrientation(LinearLayout.HORIZONTAL);
-        diagCard.addView(diagBtns, lpMatchWrap(0, 0, 0, dp(8)));
-
-        btnCheckIp = makePillButton("Check IP / Mullvad", 0xFF1E293B, 0xFF38BDF8);
-        btnCheckIp.setOnClickListener(v -> runIpCheck());
-        diagBtns.addView(btnCheckIp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        diagBtns.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
-
-        btnSpeedTest = makePillButton("Speed Burst (3MB)", 0xFF1E293B, 0xFF4ADE80);
-        btnSpeedTest.setOnClickListener(v -> runSpeedBurst());
-        diagBtns.addView(btnSpeedTest, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        tvDiagOutput = makeText("Tap 'Check IP / Mullvad' to verify your real exit IP & VPN, or 'Speed Burst' for international Mbps.", 12, 0xFF94A3B8, false);
-        tvDiagOutput.setPadding(dp(10), dp(8), dp(10), dp(8));
-        tvDiagOutput.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
-        diagCard.addView(tvDiagOutput, lpMatchWrap(0, 0, 0, dp(10)));
-
-        Button btnBattery = makePillButton("Allow Background / Disable Battery Optimization (MIUI)", 0xFF1E293B, 0xFFFACC15);
+        Button btnBattery = makePillButton("Allow Background / Disable Battery Optimization", 0xFF1E293B, 0xFFFACC15);
         btnBattery.setOnClickListener(v -> openBatteryOptimization());
-        diagCard.addView(btnBattery, lpMatchWrap(0, 0, 0, dp(8)));
+        bgCard.addView(btnBattery, lpMatchWrap(0, 0, 0, dp(8)));
+
+        Button btnAutostart = makePillButton("MIUI Autostart / App Permissions", 0xFF1E293B, 0xFF38BDF8);
+        btnAutostart.setOnClickListener(v -> openMiuiAutostart());
+        bgCard.addView(btnAutostart, lpMatchWrap(0, 0, 0, dp(8)));
 
         CheckBox cbBoot = new CheckBox(this);
         cbBoot.setText("Auto-start live monitor after phone reboot");
@@ -373,7 +452,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         cbBoot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         cbBoot.setChecked(Prefs.isAutoStart(this));
         cbBoot.setOnCheckedChangeListener((buttonView, isChecked) -> Prefs.setAutoStart(this, isChecked));
-        diagCard.addView(cbBoot);
+        bgCard.addView(cbBoot);
 
         setContentView(scroll);
     }
@@ -433,6 +512,22 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         }
     }
 
+    private void setNotifSpeedMode(String mode) {
+        Prefs.setNotifSpeedMode(this, mode);
+        refreshConfigButtons();
+        if (LiveState.isRunning()) {
+            NetMonitorService.sendAction(this, NetMonitorService.ACTION_UPDATE_ICON);
+        }
+    }
+
+    private void setNotifSpeedAvg(int sec) {
+        Prefs.setNotifSpeedAvgSec(this, sec);
+        refreshConfigButtons();
+        if (LiveState.isRunning()) {
+            NetMonitorService.sendAction(this, NetMonitorService.ACTION_UPDATE_ICON);
+        }
+    }
+
     private void refreshConfigButtons() {
         String mode = Prefs.getMode(this);
         styleChoice(btnModeFull, Prefs.MODE_FULL_HTTPS.equals(mode));
@@ -444,31 +539,67 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         }
 
         String icon = Prefs.getIconMode(this);
+        styleChoice(btnIconScore, Prefs.ICON_SCORE.equals(icon));
         styleChoice(btnIconReal, Prefs.ICON_REAL_MS.equals(icon));
         styleChoice(btnIconTcp, Prefs.ICON_TCP_MS.equals(icon));
-        styleChoice(btnIconScore, Prefs.ICON_SCORE.equals(icon));
+
+        String spdMode = Prefs.getNotifSpeedMode(this);
+        styleChoice(btnSpeedTotal, Prefs.SPEED_TOTAL.equals(spdMode));
+        styleChoice(btnSpeedSep, Prefs.SPEED_SEPARATE.equals(spdMode));
+        styleChoice(btnSpeedOff, Prefs.SPEED_OFF.equals(spdMode));
+
+        int avgSec = Prefs.getNotifSpeedAvgSec(this);
+        styleChoice(btnSpeedAvg2, avgSec == 2);
+        styleChoice(btnSpeedAvg3, avgSec == 3);
+
+        int burstMb = Prefs.getBurstMb(this);
+        for (int i = 0; i < burstSizes.length; i++) {
+            styleChoice(burstSizeButtons.get(i), burstSizes[i] == burstMb);
+        }
+        btnDownloadBurst.setText("↓ Download (" + burstMb + "MB)");
+        btnUploadBurst.setText("↑ Upload (" + burstMb + "MB)");
+    }
+
+    private void setDiagButtonsEnabled(boolean enabled) {
+        btnCheckIp.setEnabled(enabled);
+        btnDownloadBurst.setEnabled(enabled);
+        btnUploadBurst.setEnabled(enabled);
     }
 
     private void runIpCheck() {
-        btnCheckIp.setEnabled(false);
+        setDiagButtonsEnabled(false);
         tvDiagOutput.setText("Checking public exit IP & Mullvad status…");
         diagExec.execute(() -> {
             String out = NetworkProber.checkPublicIpAndVpn();
             runOnUiThread(() -> {
                 tvDiagOutput.setText(out);
-                btnCheckIp.setEnabled(true);
+                setDiagButtonsEnabled(true);
             });
         });
     }
 
-    private void runSpeedBurst() {
-        btnSpeedTest.setEnabled(false);
-        tvDiagOutput.setText("Running 3 MB international download burst…");
+    private void runDownloadBurst() {
+        int mb = Prefs.getBurstMb(this);
+        setDiagButtonsEnabled(false);
+        tvDiagOutput.setText("Running " + mb + " MB international download burst…");
         diagExec.execute(() -> {
-            String out = NetworkProber.runQuickDownloadTest();
+            String out = NetworkProber.runQuickDownloadTest(mb);
             runOnUiThread(() -> {
                 tvDiagOutput.setText(out);
-                btnSpeedTest.setEnabled(true);
+                setDiagButtonsEnabled(true);
+            });
+        });
+    }
+
+    private void runUploadBurst() {
+        int mb = Prefs.getBurstMb(this);
+        setDiagButtonsEnabled(false);
+        tvDiagOutput.setText("Running " + mb + " MB international upload burst…");
+        diagExec.execute(() -> {
+            String out = NetworkProber.runQuickUploadTest(mb);
+            runOnUiThread(() -> {
+                tvDiagOutput.setText(out);
+                setDiagButtonsEnabled(true);
             });
         });
     }
@@ -483,6 +614,22 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 return;
             }
         } catch (Exception ignored) {}
+        openAppDetails();
+    }
+
+    private void openMiuiAutostart() {
+        try {
+            Intent i = new Intent();
+            i.setComponent(new ComponentName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.autostart.AutoStartManagementActivity"));
+            startActivity(i);
+            return;
+        } catch (Exception ignored) {}
+        openAppDetails();
+    }
+
+    private void openAppDetails() {
         try {
             Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
             i.setData(Uri.parse("package:" + getPackageName()));
@@ -498,14 +645,49 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     @Override
     public void onStateUpdated(ProbeResult latest, List<ProbeResult> history, boolean running, boolean paused) {
         runOnUiThread(() -> {
-            btnToggleService.setText(running ? "EXIT" : "START");
-            btnToggleService.setBackground(makeRoundedBg(running ? 0xFFDC2626 : 0xFF16A34A, 0, dp(20)));
+            if (!running) {
+                btnPauseResume.setText("START");
+                btnPauseResume.setBackground(makeRoundedBg(0xFF16A34A, 0, dp(20)));
+            } else if (paused) {
+                btnPauseResume.setText("RESUME");
+                btnPauseResume.setBackground(makeRoundedBg(0xFF16A34A, 0, dp(20)));
+            } else {
+                btnPauseResume.setText("PAUSE");
+                btnPauseResume.setBackground(makeRoundedBg(0xFFD97706, 0, dp(20)));
+            }
+
+            if (latest != null) {
+                tvLiveSpeed.setText("↓ " + ProbeResult.formatSpeed(latest.rxBytesPerSec)
+                        + "\n↑ " + ProbeResult.formatSpeed(latest.txBytesPerSec));
+            }
+
+            if (paused) {
+                sparklineView.setSamples(Collections.emptyList());
+                tvTransport.setText(NetworkProber.detectTransport(this) + " • PAUSED");
+                tvScore.setText("⏸");
+                tvScore.setTextColor(0xFF94A3B8);
+                tvGrade.setText("PAUSED");
+                tvGrade.setTextColor(0xFF94A3B8);
+                tvNetStatus.setText("Probing paused — tap RESUME to restart");
+                tvNetStatus.setTextColor(0xFF64748B);
+                tvTcpVal.setText("-- ms");
+                tvTcpVal.setTextColor(0xFF64748B);
+                tvTcpSub.setText("paused");
+                tvRealVal.setText("-- ms");
+                tvRealVal.setTextColor(0xFF64748B);
+                tvRealSub.setText("paused");
+                tvJitterVal.setText("-- ms");
+                tvLossVal.setText("-- %");
+                tvLossVal.setTextColor(0xFF64748B);
+                tvTargetInfo.setText("Target: " + Prefs.getTarget(this));
+                return;
+            }
 
             int phase = LiveState.getWarmupPhase();
             int calcSec = LiveState.getCalcSecondsLeft();
 
             if (phase == LiveState.PHASE_CALCULATING) {
-                sparklineView.setSamples(java.util.Collections.emptyList());
+                sparklineView.setSamples(Collections.emptyList());
                 tvTransport.setText(NetworkProber.detectTransport(this) + " • CALCULATING");
                 tvScore.setText(Math.max(1, calcSec) + "s");
                 tvScore.setTextColor(0xFF38BDF8);
@@ -533,9 +715,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 return;
             }
 
-            String stateSuffix = paused ? " • PAUSED"
-                    : (phase == LiveState.PHASE_NORMALISING ? " • NORMALISING"
-                    : (running ? " • LIVE" : " • STOPPED"));
+            String stateSuffix = phase == LiveState.PHASE_NORMALISING ? " • NORMALISING"
+                    : (running ? " • LIVE" : " • STOPPED");
             tvTransport.setText(latest.transportLabel + stateSuffix);
 
             int color = gradeColor(latest.qualityGrade);
@@ -546,9 +727,6 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             String statusPrefix = phase == LiveState.PHASE_NORMALISING ? "Normalising • " : "";
             tvNetStatus.setText(statusPrefix + latest.netStatus + (latest.dnsPoisoned ? " (" + latest.resolvedIp + ")" : ""));
             tvNetStatus.setTextColor(latest.dnsPoisoned || "INTRANET".equals(latest.qualityGrade) ? 0xFFEF4444 : 0xFF94A3B8);
-
-            tvLiveSpeed.setText("↓ " + ProbeResult.formatSpeed(latest.rxBytesPerSec)
-                    + "\n↑ " + ProbeResult.formatSpeed(latest.txBytesPerSec));
 
             tvTcpVal.setText(latest.tcpSuccess ? (latest.tcpMs + " ms") : "FAIL");
             tvTcpVal.setTextColor(latest.tcpSuccess ? 0xFF38BDF8 : 0xFFEF4444);
@@ -639,7 +817,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         b.setMinimumHeight(0);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setPadding(dp(14), dp(9), dp(14), dp(9));
+        b.setPadding(dp(13), dp(9), dp(13), dp(9));
         b.setBackground(makeRoundedBg(bg, 0xFF334155, dp(20)));
         return b;
     }

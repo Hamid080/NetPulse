@@ -1,5 +1,6 @@
 package com.netpulse.monitor;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -17,6 +18,7 @@ import android.graphics.drawable.Icon;
 import android.net.TrafficStats;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.TypefaceSpan;
@@ -135,7 +137,9 @@ public final class NetMonitorService extends Service {
         LiveState.setStatus(true, false);
 
         Notification initial = buildNotification(LiveState.getLatest());
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } else {
             startForeground(NOTIF_ID, initial);
@@ -144,6 +148,27 @@ public final class NetMonitorService extends Service {
         startSpeedLoop();
         startWarmupCycle();
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Keep service alive if user swipes the app away from Recents on MIUI/Android
+        if (Prefs.wasRunning(this)) {
+            try {
+                Intent restart = new Intent(getApplicationContext(), NetMonitorService.class);
+                restart.setAction(ACTION_START);
+                PendingIntent pi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? PendingIntent.getForegroundService(getApplicationContext(), 99, restart,
+                            PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE)
+                        : PendingIntent.getService(getApplicationContext(), 99, restart,
+                            PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
+                AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+                if (am != null) {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 1000L, pi);
+                }
+            } catch (Exception ignored) {}
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
@@ -184,19 +209,21 @@ public final class NetMonitorService extends Service {
                 lastTxBytes = tx;
                 lastTrafficMs = now;
 
-                // 3-second rolling average
+                // Rolling window for notification speed (user selects 2s or 3s avg)
                 rxWindow[speedIdx] = instRx;
                 txWindow[speedIdx] = instTx;
                 speedIdx = (speedIdx + 1) % 3;
                 if (speedSamples < 3) speedSamples++;
 
+                int wantN = Math.min(speedSamples, Prefs.getNotifSpeedAvgSec(this));
                 long rxSum = 0, txSum = 0;
-                for (int i = 0; i < speedSamples; i++) {
-                    rxSum += rxWindow[i];
-                    txSum += txWindow[i];
+                for (int k = 0; k < wantN; k++) {
+                    int pos = (speedIdx - 1 - k + 3) % 3;
+                    rxSum += rxWindow[pos];
+                    txSum += txWindow[pos];
                 }
-                currentRxBps = rxSum / speedSamples;
-                currentTxBps = txSum / speedSamples;
+                currentRxBps = wantN > 0 ? (rxSum / wantN) : 0;
+                currentTxBps = wantN > 0 ? (txSum / wantN) : 0;
 
                 String transport = NetworkProber.detectTransport(this);
                 LiveState.updateSpeedOnly(currentRxBps, currentTxBps, transport);
@@ -362,8 +389,17 @@ public final class NetMonitorService extends Service {
                 new Intent(this, NetMonitorService.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        String speedPart = "↓" + ProbeResult.formatFixedSpeed(currentRxBps)
-                + " ↑" + ProbeResult.formatFixedSpeed(currentTxBps);
+        String speedMode = Prefs.getNotifSpeedMode(this);
+        String speedSuffix;
+        if (Prefs.SPEED_OFF.equals(speedMode)) {
+            speedSuffix = "";
+        } else if (Prefs.SPEED_SEPARATE.equals(speedMode)) {
+            speedSuffix = " ↓" + ProbeResult.formatFixedSpeed(currentRxBps)
+                    + " ↑" + ProbeResult.formatFixedSpeed(currentTxBps);
+        } else {
+            // Default: Total speed (RX + TX)
+            speedSuffix = " ↕" + ProbeResult.formatFixedSpeed(currentRxBps + currentTxBps);
+        }
 
         int phase = LiveState.getWarmupPhase();
         int calcSec = LiveState.getCalcSecondsLeft();
@@ -373,22 +409,22 @@ public final class NetMonitorService extends Service {
         int accentColor = 0xFF38BDF8;
 
         if (paused) {
-            titleStr = "⏸ --% " + speedPart;
+            titleStr = "⏸ --%" + speedSuffix;
             line2Str = "Paused";
         } else if (phase == LiveState.PHASE_CALCULATING) {
             int showSec = Math.max(1, calcSec);
-            titleStr = "⚪ --% " + speedPart;
+            titleStr = "⚪ --%" + speedSuffix;
             line2Str = "Calculating " + showSec + "...";
         } else if (res == null) {
-            titleStr = "⚪ --% " + speedPart;
+            titleStr = "⚪ --%" + speedSuffix;
             line2Str = "Calculating...";
         } else {
             int displayScore = res.avg3Score;
             String dot = scoreDot(displayScore, res.qualityGrade);
             accentColor = scoreColor(displayScore, res.qualityGrade);
 
-            // Line 1: color dot + fixed-width health % + fixed-width 3s avg speed
-            titleStr = String.format(Locale.US, "%s%3d%% %s", dot, displayScore, speedPart);
+            // Line 1: color dot + fixed-width health % + optional speed (Total / Separate / Off)
+            titleStr = String.format(Locale.US, "%s%3d%%%s", dot, displayScore, speedSuffix);
 
             // Line 2: compact fixed-width metrics (+ Normalising tag during stage 2)
             String tcpVal = formatFixedMs(res.avg3TcpMs);

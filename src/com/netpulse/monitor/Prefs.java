@@ -19,10 +19,17 @@ public final class Prefs {
     public static final String ICON_TCP_MS = "TCP_MS";
     public static final String ICON_SCORE = "SCORE";
 
+    public static final String SPEED_TOTAL = "TOTAL";
+    public static final String SPEED_SEPARATE = "SEPARATE";
+    public static final String SPEED_OFF = "OFF";
+
     private static final String KEY_TARGET = "target";
     private static final String KEY_MODE = "mode";
     private static final String KEY_INTERVAL_SEC = "interval_sec";
     private static final String KEY_ICON_MODE = "icon_mode";
+    private static final String KEY_SPEED_MODE = "notif_speed_mode";
+    private static final String KEY_SPEED_AVG_SEC = "notif_speed_avg_sec";
+    private static final String KEY_BURST_MB = "burst_mb";
     private static final String KEY_AUTO_START = "auto_start";
     private static final String KEY_RUNNING = "running";
     private static final String KEY_CUSTOM_TARGETS = "custom_targets";
@@ -69,6 +76,32 @@ public final class Prefs {
 
     public static void setIconMode(Context ctx, String iconMode) {
         sp(ctx).edit().putString(KEY_ICON_MODE, iconMode).apply();
+    }
+
+    public static String getNotifSpeedMode(Context ctx) {
+        return sp(ctx).getString(KEY_SPEED_MODE, SPEED_TOTAL);
+    }
+
+    public static void setNotifSpeedMode(Context ctx, String mode) {
+        sp(ctx).edit().putString(KEY_SPEED_MODE, mode).apply();
+    }
+
+    public static int getNotifSpeedAvgSec(Context ctx) {
+        int v = sp(ctx).getInt(KEY_SPEED_AVG_SEC, 3);
+        return (v == 2) ? 2 : 3;
+    }
+
+    public static void setNotifSpeedAvgSec(Context ctx, int sec) {
+        sp(ctx).edit().putInt(KEY_SPEED_AVG_SEC, sec == 2 ? 2 : 3).apply();
+    }
+
+    public static int getBurstMb(Context ctx) {
+        int v = sp(ctx).getInt(KEY_BURST_MB, 3);
+        return v < 1 ? 3 : Math.min(100, v);
+    }
+
+    public static void setBurstMb(Context ctx, int mb) {
+        sp(ctx).edit().putInt(KEY_BURST_MB, mb).apply();
     }
 
     public static boolean isAutoStart(Context ctx) {

@@ -576,31 +576,36 @@ public final class NetworkProber {
         return "IP Check Failed (no international access)";
     }
 
-    public static String runQuickDownloadTest() {
+    public static String runQuickDownloadTest(int sizeMb) {
+        int mbClamped = Math.max(1, Math.min(100, sizeMb));
+        long targetBytes = mbClamped * 1_000_000L;
+        int readTimeoutMs = Math.max(15000, mbClamped * 1500);
+        long maxDurationNs = Math.max(20L, mbClamped * 3L) * 1_000_000_000L;
+
         String[] urls = new String[]{
-                "https://speed.cloudflare.com/__down?bytes=3000000",
-                "https://proof.ovh.net/files/1Mb.dat"
+                "https://speed.cloudflare.com/__down?bytes=" + targetBytes,
+                "https://proof.ovh.net/files/" + (mbClamped >= 10 ? "10Mb.dat" : "1Mb.dat")
         };
         for (String u : urls) {
             HttpURLConnection conn = null;
             try {
                 long t0 = System.nanoTime();
                 conn = (HttpURLConnection) new URL(u).openConnection();
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(12000);
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(readTimeoutMs);
                 conn.setRequestProperty("User-Agent", "NetPulse/1.0");
                 int code = conn.getResponseCode();
                 if (code != 200) continue;
 
                 InputStream in = conn.getInputStream();
-                byte[] buf = new byte[16384];
+                byte[] buf = new byte[32768];
                 long total = 0;
                 int n;
                 long firstByteAt = 0;
                 while ((n = in.read(buf)) != -1) {
                     if (firstByteAt == 0) firstByteAt = System.nanoTime();
                     total += n;
-                    if (System.nanoTime() - t0 > 12_000_000_000L) break;
+                    if (System.nanoTime() - t0 > maxDurationNs) break;
                 }
                 long t1 = System.nanoTime();
                 in.close();
@@ -609,14 +614,59 @@ public final class NetworkProber {
                     double sec = Math.max(0.05, (t1 - (firstByteAt > 0 ? firstByteAt : t0)) / 1_000_000_000.0);
                     double mbps = (total * 8.0) / (sec * 1_000_000.0);
                     double mb = total / (1024.0 * 1024.0);
-                    return String.format("Download: %.2f Mbps (%.2f MB in %.1fs)", mbps, mb, sec);
+                    return String.format(java.util.Locale.US, "Download: %.2f Mbps (%.2f MB in %.1fs)", mbps, mb, sec);
                 }
             } catch (Exception ignored) {
             } finally {
                 if (conn != null) conn.disconnect();
             }
         }
-        return "Speed test failed (blocked or timed out)";
+        return "Download burst failed (blocked or timed out)";
+    }
+
+    public static String runQuickUploadTest(int sizeMb) {
+        int mbClamped = Math.max(1, Math.min(100, sizeMb));
+        long targetBytes = mbClamped * 1_000_000L;
+        int timeoutMs = Math.max(15000, mbClamped * 2500);
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("https://speed.cloudflare.com/__up").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(timeoutMs);
+            conn.setFixedLengthStreamingMode(targetBytes);
+            conn.setRequestProperty("Content-Type", "application/octet-stream");
+            conn.setRequestProperty("User-Agent", "NetPulse/1.0");
+
+            byte[] chunk = new byte[32768];
+            for (int i = 0; i < chunk.length; i++) chunk[i] = (byte) (i & 0xFF);
+
+            long t0 = System.nanoTime();
+            OutputStream out = conn.getOutputStream();
+            long remaining = targetBytes;
+            while (remaining > 0) {
+                int toWrite = (int) Math.min(chunk.length, remaining);
+                out.write(chunk, 0, toWrite);
+                remaining -= toWrite;
+            }
+            out.flush();
+            out.close();
+
+            int code = conn.getResponseCode();
+            long t1 = System.nanoTime();
+            if (code >= 200 && code < 400) {
+                double sec = Math.max(0.05, (t1 - t0) / 1_000_000_000.0);
+                double mbps = (targetBytes * 8.0) / (sec * 1_000_000.0);
+                double mb = targetBytes / (1024.0 * 1024.0);
+                return String.format(java.util.Locale.US, "Upload: %.2f Mbps (%.2f MB in %.1fs)", mbps, mb, sec);
+            }
+            return "Upload burst HTTP " + code;
+        } catch (Exception e) {
+            return "Upload burst failed: " + shortMsg(e);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static int parseHttpStatus(String line) {
