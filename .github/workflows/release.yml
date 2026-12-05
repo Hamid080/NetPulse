@@ -151,5 +151,4 @@ jobs:
           name: NetPulse ${{ steps.meta.outputs.tag }}
           generate_release_notes: true
           files: |
-            build/NetPulse.apk
             build/NetPulse-${{ steps.meta.outputs.tag }}.apk
