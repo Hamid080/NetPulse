@@ -487,22 +487,26 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         LinearLayout normScreenRow = new LinearLayout(this);
         normScreenRow.setOrientation(LinearLayout.HORIZONTAL);
-        normalSettingsCard.addView(normScreenRow, lpMatchWrap(0, 0, 0, 0));
+        normalSettingsCard.addView(normScreenRow, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnNormalScreen30s = makeChoiceButton("30s (Save Battery)");
         btnNormalScreen30s.setOnClickListener(v -> {
-            Prefs.setNormalScreenOffMode(this, Prefs.SCREEN_OFF_30S);
+            Prefs.setScreenOffMode(this, Prefs.SCREEN_OFF_30S);
             refreshConfigButtons();
         });
         btnNormalScreenOff = makeChoiceButton("Off (Pause)");
         btnNormalScreenOff.setOnClickListener(v -> {
-            Prefs.setNormalScreenOffMode(this, Prefs.SCREEN_OFF_OFF);
+            Prefs.setScreenOffMode(this, Prefs.SCREEN_OFF_OFF);
             refreshConfigButtons();
         });
 
         normScreenRow.addView(btnNormalScreen30s, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         normScreenRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         normScreenRow.addView(btnNormalScreenOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnResetNormal = makePillButton("↺ Reset to Defaults", 0xFF1E293B, 0xFFF87171);
+        btnResetNormal.setOnClickListener(v -> confirmResetDefaults());
+        normalSettingsCard.addView(btnResetNormal, lpMatchWrap(0, 0, 0, 0));
 
         // 5b. PRO MODE TARGET, PROBE & NOTIFICATION SETTINGS CARD
         LinearLayout cfgCard = makeCard();
@@ -715,30 +719,30 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         autoRefRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         autoRefRow.addView(btnAutoRefreshOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Pro Mode: Screen-Off Probing Policy
+        // Advanced Mode: Screen-Off Probing Policy
         cfgCard.addView(makeText("Screen-Off Probing", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout proScreenRow = new LinearLayout(this);
         proScreenRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(proScreenRow, lpMatchWrap(0, 0, 0, 0));
+        cfgCard.addView(proScreenRow, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnProScreenKeep = makeChoiceButton("Keep");
         btnProScreenKeep.setOnClickListener(v -> {
-            Prefs.setProScreenOffMode(this, Prefs.SCREEN_OFF_KEEP);
+            Prefs.setScreenOffMode(this, Prefs.SCREEN_OFF_KEEP);
             refreshConfigButtons();
         });
         btnProScreen30s = makeChoiceButton("30s");
         btnProScreen30s.setOnClickListener(v -> {
-            Prefs.setProScreenOffMode(this, Prefs.SCREEN_OFF_30S);
+            Prefs.setScreenOffMode(this, Prefs.SCREEN_OFF_30S);
             refreshConfigButtons();
         });
         btnProScreen60s = makeChoiceButton("1 min");
         btnProScreen60s.setOnClickListener(v -> {
-            Prefs.setProScreenOffMode(this, Prefs.SCREEN_OFF_60S);
+            Prefs.setScreenOffMode(this, Prefs.SCREEN_OFF_60S);
             refreshConfigButtons();
         });
         btnProScreenOff = makeChoiceButton("Off");
         btnProScreenOff.setOnClickListener(v -> {
-            Prefs.setProScreenOffMode(this, Prefs.SCREEN_OFF_OFF);
+            Prefs.setScreenOffMode(this, Prefs.SCREEN_OFF_OFF);
             refreshConfigButtons();
         });
 
@@ -749,6 +753,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         proScreenRow.addView(btnProScreen60s, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         proScreenRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         proScreenRow.addView(btnProScreenOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnResetPro = makePillButton("↺ Reset to Defaults", 0xFF1E293B, 0xFFF87171);
+        btnResetPro.setOnClickListener(v -> confirmResetDefaults());
+        cfgCard.addView(btnResetPro, lpMatchWrap(0, 0, 0, 0));
 
         refreshConfigButtons();
 
@@ -893,8 +901,54 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     }
 
     private void setNormalShowSpeed(boolean show) {
-        Prefs.setNormalShowSpeed(this, show);
+        Prefs.setSpeedEnabled(this, show);
         onNotifPrefChanged();
+    }
+
+    private void confirmResetDefaults() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
+        box.setBackground(makeRoundedBg(0xFF0F172A, 0xFF334155, dp(18)));
+
+        box.addView(makeText("Reset to Defaults?", 17, 0xFFF8FAFC, true), lpMatchWrap(0, 0, 0, dp(8)));
+        TextView msg = makeText("Restore target, probe interval, averaging, speed, status bar icon, auto-refresh, and screen-off settings to their defaults?", 13, 0xFFCBD5E1, false);
+        msg.setLineSpacing(dp(2), 1f);
+        box.addView(msg, lpMatchWrap(0, 0, 0, dp(16)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setCancelable(true)
+                .create();
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(btnRow, lpMatchWrap(0, 0, 0, 0));
+
+        Button btnCancel = makePillButton("Cancel", 0xFF1E293B, 0xFFCBD5E1);
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+        btnRow.addView(btnCancel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+
+        Button btnReset = makePillButton("Reset", 0xFFDC2626, 0xFFFFFFFF);
+        btnReset.setOnClickListener(v -> {
+            dialog.dismiss();
+            Prefs.resetToDefaults(this);
+            etTarget.setText(Prefs.getTarget(this));
+            rebuildPresetChips();
+            refreshConfigButtons();
+            if (LiveState.isRunning()) {
+                NetMonitorService.sendAction(this, NetMonitorService.ACTION_RELOAD_CONFIG);
+            }
+            Toast.makeText(this, "Settings reset to defaults", Toast.LENGTH_SHORT).show();
+        });
+        btnRow.addView(btnReset, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+        }
+        dialog.show();
     }
 
     private void onNotifPrefChanged() {
@@ -919,13 +973,13 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             tvToolsHeader.setText(toolsExpandedInNormal ? "Speed Burst & Exit IP ▾" : "Speed Burst & Exit IP ▸");
         }
 
-        boolean normSpd = Prefs.isNormalShowSpeed(this);
+        boolean normSpd = Prefs.isSpeedEnabled(this);
         styleChoice(btnNormalSpeedOn, normSpd);
         styleChoice(btnNormalSpeedOff, !normSpd);
 
-        String normScreen = Prefs.getNormalScreenOffMode(this);
-        styleChoice(btnNormalScreen30s, Prefs.SCREEN_OFF_30S.equals(normScreen));
-        styleChoice(btnNormalScreenOff, Prefs.SCREEN_OFF_OFF.equals(normScreen));
+        String screenOffMode = Prefs.getScreenOffMode(this);
+        styleChoice(btnNormalScreen30s, Prefs.SCREEN_OFF_30S.equals(screenOffMode));
+        styleChoice(btnNormalScreenOff, Prefs.SCREEN_OFF_OFF.equals(screenOffMode));
 
         String mode = Prefs.getMode(this);
         styleChoice(btnModeFull, Prefs.MODE_FULL_HTTPS.equals(mode));
@@ -965,11 +1019,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         styleChoice(btnAutoRefreshOn, autoRef);
         styleChoice(btnAutoRefreshOff, !autoRef);
 
-        String proScreen = Prefs.getProScreenOffMode(this);
-        styleChoice(btnProScreenKeep, Prefs.SCREEN_OFF_KEEP.equals(proScreen));
-        styleChoice(btnProScreen30s, Prefs.SCREEN_OFF_30S.equals(proScreen));
-        styleChoice(btnProScreen60s, Prefs.SCREEN_OFF_60S.equals(proScreen));
-        styleChoice(btnProScreenOff, Prefs.SCREEN_OFF_OFF.equals(proScreen));
+        styleChoice(btnProScreenKeep, Prefs.SCREEN_OFF_KEEP.equals(screenOffMode));
+        styleChoice(btnProScreen30s, Prefs.SCREEN_OFF_30S.equals(screenOffMode));
+        styleChoice(btnProScreen60s, Prefs.SCREEN_OFF_60S.equals(screenOffMode));
+        styleChoice(btnProScreenOff, Prefs.SCREEN_OFF_OFF.equals(screenOffMode));
 
         int burstMb = Prefs.getBurstMb(this);
         for (int i = 0; i < burstSizes.length; i++) {

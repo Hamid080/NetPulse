@@ -44,8 +44,6 @@ public final class Prefs {
     private static final String KEY_CUSTOM_TARGETS = "custom_targets";
     private static final String KEY_APP_MODE = "app_mode";
     private static final String KEY_FIRST_LAUNCH_DONE = "first_launch_done";
-    private static final String KEY_NORMAL_SHOW_SPEED = "normal_show_speed";
-    private static final String KEY_NORMAL_SCREEN_OFF_MODE = "normal_screen_off_mode";
     private static final String KEY_PRO_SHOW_TCP = "pro_show_tcp";
     private static final String KEY_PRO_SHOW_RD = "pro_show_rd";
     private static final String KEY_PRO_SHOW_JITTER = "pro_show_jitter";
@@ -157,12 +155,16 @@ public final class Prefs {
         sp(ctx).edit().putString(KEY_APP_MODE, clean).apply();
     }
 
-    public static boolean isNormalShowSpeed(Context ctx) {
-        return sp(ctx).getBoolean(KEY_NORMAL_SHOW_SPEED, true);
+    public static boolean isSpeedEnabled(Context ctx) {
+        return !SPEED_OFF.equals(getNotifSpeedMode(ctx));
     }
 
-    public static void setNormalShowSpeed(Context ctx, boolean show) {
-        sp(ctx).edit().putBoolean(KEY_NORMAL_SHOW_SPEED, show).apply();
+    public static void setSpeedEnabled(Context ctx, boolean enabled) {
+        if (!enabled) {
+            setNotifSpeedMode(ctx, SPEED_OFF);
+        } else if (SPEED_OFF.equals(getNotifSpeedMode(ctx))) {
+            setNotifSpeedMode(ctx, SPEED_TOTAL);
+        }
     }
 
     public static boolean isProShowTcp(Context ctx) {
@@ -206,10 +208,10 @@ public final class Prefs {
     }
 
     public static boolean isEffectiveAutoRefreshNetwork(Context ctx) {
-        return !isProMode(ctx) || isAutoRefreshNetwork(ctx);
+        return isAutoRefreshNetwork(ctx);
     }
 
-    public static String getProScreenOffMode(Context ctx) {
+    public static String getScreenOffMode(Context ctx) {
         String v = sp(ctx).getString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_30S);
         if (SCREEN_OFF_KEEP.equals(v) || SCREEN_OFF_60S.equals(v) || SCREEN_OFF_OFF.equals(v)) {
             return v;
@@ -217,24 +219,34 @@ public final class Prefs {
         return SCREEN_OFF_30S;
     }
 
-    public static void setProScreenOffMode(Context ctx, String mode) {
+    public static void setScreenOffMode(Context ctx, String mode) {
         String clean = (SCREEN_OFF_KEEP.equals(mode) || SCREEN_OFF_60S.equals(mode) || SCREEN_OFF_OFF.equals(mode))
                 ? mode : SCREEN_OFF_30S;
         sp(ctx).edit().putString(KEY_PRO_SCREEN_OFF_MODE, clean).apply();
     }
 
-    public static String getNormalScreenOffMode(Context ctx) {
-        String v = sp(ctx).getString(KEY_NORMAL_SCREEN_OFF_MODE, SCREEN_OFF_30S);
-        return SCREEN_OFF_OFF.equals(v) ? SCREEN_OFF_OFF : SCREEN_OFF_30S;
-    }
-
-    public static void setNormalScreenOffMode(Context ctx, String mode) {
-        String clean = SCREEN_OFF_OFF.equals(mode) ? SCREEN_OFF_OFF : SCREEN_OFF_30S;
-        sp(ctx).edit().putString(KEY_NORMAL_SCREEN_OFF_MODE, clean).apply();
-    }
-
     public static String getEffectiveScreenOffMode(Context ctx) {
-        return isProMode(ctx) ? getProScreenOffMode(ctx) : getNormalScreenOffMode(ctx);
+        return getScreenOffMode(ctx);
+    }
+
+    /** Resets all active monitoring & notification settings to defaults (preserves app mode & boot pref). */
+    public static void resetToDefaults(Context ctx) {
+        sp(ctx).edit()
+                .putString(KEY_TARGET, "cp.cloudflare.com:443")
+                .putString(KEY_MODE, MODE_FULL_HTTPS)
+                .putInt(KEY_INTERVAL_SEC, 5)
+                .putString(KEY_ICON_MODE, ICON_SCORE)
+                .putString(KEY_SPEED_MODE, SPEED_TOTAL)
+                .putInt(KEY_SPEED_AVG_SEC, 3)
+                .putInt(KEY_METRIC_AVG_COUNT, 2)
+                .putInt(KEY_BURST_MB, 3)
+                .putBoolean(KEY_PRO_SHOW_TCP, true)
+                .putBoolean(KEY_PRO_SHOW_RD, true)
+                .putBoolean(KEY_PRO_SHOW_JITTER, true)
+                .putBoolean(KEY_PRO_SHOW_LOSS, true)
+                .putBoolean(KEY_AUTO_REFRESH_NET, true)
+                .putString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_30S)
+                .apply();
     }
 
     public static boolean isAutoStart(Context ctx) {

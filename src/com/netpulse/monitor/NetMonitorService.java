@@ -441,7 +441,7 @@ public final class NetMonitorService extends Service {
                 speedIdx = (speedIdx + 1) % 3;
                 if (speedSamples < 3) speedSamples++;
 
-                int avgSec = Prefs.isProMode(this) ? Prefs.getNotifSpeedAvgSec(this) : 3;
+                int avgSec = Prefs.getNotifSpeedAvgSec(this);
                 int wantN = Math.min(speedSamples, avgSec);
                 long rxSum = 0, txSum = 0;
                 for (int k = 0; k < wantN; k++) {
@@ -633,7 +633,7 @@ public final class NetMonitorService extends Service {
 
         String speedSuffix;
         if (!isPro) {
-            speedSuffix = Prefs.isNormalShowSpeed(this)
+            speedSuffix = Prefs.isSpeedEnabled(this)
                     ? (" ↕" + ProbeResult.formatFixedSpeed(currentRxBps + currentTxBps))
                     : "";
         } else {
@@ -666,7 +666,7 @@ public final class NetMonitorService extends Service {
             titleStr = "⚪ --%" + speedSuffix;
             line2Str = "Calculating...";
         } else {
-            int mAvg = isPro ? Prefs.getNotifMetricAvgCount(this) : 2;
+            int mAvg = Prefs.getNotifMetricAvgCount(this);
             int displayScore = res.notifScore(mAvg);
             int displayTcp = res.notifTcpMs(mAvg);
             int displayRd = res.notifRealMs(mAvg);
@@ -769,13 +769,12 @@ public final class NetMonitorService extends Service {
                 top = "INT";
                 sub = res.dnsPoisoned ? "DNS" : "DPI";
             } else {
-                boolean isPro = Prefs.isProMode(this);
-                int mAvg = isPro ? Prefs.getNotifMetricAvgCount(this) : 2;
+                int mAvg = Prefs.getNotifMetricAvgCount(this);
                 int iconTcp = res.notifTcpMs(mAvg);
                 int iconRd = res.notifRealMs(mAvg);
                 int iconScore = res.notifScore(mAvg);
 
-                String mode = isPro ? Prefs.getIconMode(this) : Prefs.ICON_SCORE;
+                String mode = Prefs.getIconMode(this);
                 if (Prefs.ICON_TCP_MS.equals(mode)) {
                     top = iconTcp > 0 ? formatIconMs(iconTcp) : "ERR";
                     sub = "TCP";
