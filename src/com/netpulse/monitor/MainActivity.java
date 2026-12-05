@@ -605,6 +605,36 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         cbBoot.setOnCheckedChangeListener((buttonView, isChecked) -> Prefs.setAutoStart(this, isChecked));
         bgCard.addView(cbBoot);
 
+        // 7. FOOTER (Version + GitHub Repo link)
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setGravity(Gravity.CENTER_HORIZONTAL);
+        footer.setPadding(dp(8), dp(6), dp(8), dp(12));
+        root.addView(footer, lpMatchWrap(0, dp(2), 0, 0));
+
+        String verName = "";
+        try {
+            verName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {}
+        String verLine = (verName != null && !verName.isEmpty()) ? ("NetPulse v" + verName) : "NetPulse";
+        TextView tvVer = makeText(verLine + " • Open Source", 11.5f, 0xFF64748B, false);
+        tvVer.setGravity(Gravity.CENTER);
+        footer.addView(tvVer, lpWrapWrap(0, 0, 0, dp(4)));
+
+        TextView tvRepo = makeText("github.com/Hamid080/NetPulse", 12.5f, 0xFF38BDF8, true);
+        tvRepo.setPaintFlags(tvRepo.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        tvRepo.setPadding(dp(12), dp(6), dp(12), dp(6));
+        tvRepo.setGravity(Gravity.CENTER);
+        tvRepo.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Hamid080/NetPulse"));
+                startActivity(i);
+            } catch (Exception e) {
+                Toast.makeText(this, "https://github.com/Hamid080/NetPulse", Toast.LENGTH_LONG).show();
+            }
+        });
+        footer.addView(tvRepo);
+
         setContentView(scroll);
     }
 
