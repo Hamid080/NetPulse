@@ -155,16 +155,7 @@ public final class ProbeResult {
     }
 
     public static String formatSpeed(long bytesPerSec) {
-        if (bytesPerSec < 0) bytesPerSec = 0;
-        if (bytesPerSec < 1024) {
-            return bytesPerSec + " B/s";
-        } else if (bytesPerSec < 1024 * 1024) {
-            double kb = bytesPerSec / 1024.0;
-            return kb >= 100 ? String.format("%.0f KB/s", kb) : String.format("%.1f KB/s", kb);
-        } else {
-            double mb = bytesPerSec / (1024.0 * 1024.0);
-            return String.format("%.2f MB/s", mb);
-        }
+        return formatFixedSpeed(bytesPerSec).trim();
     }
 
     /** Strictly 6 characters wide, never shows Bytes: 0, <0.01K, 0.01K..999K, 1.00M..999M. */

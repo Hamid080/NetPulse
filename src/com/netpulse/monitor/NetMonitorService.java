@@ -6,8 +6,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -15,9 +17,13 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.TrafficStats;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -48,12 +54,20 @@ public final class NetMonitorService extends Service {
     private ScheduledExecutorService scheduler;
     private ExecutorService probePool;
     private ScheduledFuture<?> speedTask;
+    private ScheduledFuture<?> netRefreshTask;
     private final List<ScheduledFuture<?>> probeSchedule = new ArrayList<>();
 
     private final NetworkProber prober = new NetworkProber();
     private final AtomicBoolean steadyProbeInFlight = new AtomicBoolean(false);
     private volatile boolean paused = false;
     private volatile boolean foregroundStarted = false;
+    private volatile boolean screenOn = true;
+    private volatile boolean screenOffPaused = false;
+    private volatile boolean needsRefreshOnScreenOn = false;
+
+    private ConnectivityManager.NetworkCallback netCallback;
+    private BroadcastReceiver screenReceiver;
+    private volatile String lastNetSignature = null;
 
     // Icon cache & notification rate-limit/dedup (prevents MIUI/Android 13 notify drops)
     private String lastIconKey = "";
@@ -105,6 +119,15 @@ public final class NetMonitorService extends Service {
         createChannel();
         scheduler = Executors.newScheduledThreadPool(2);
         probePool = Executors.newFixedThreadPool(6);
+
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            screenOn = (pm == null) || pm.isInteractive();
+        } catch (Throwable ignored) {
+            screenOn = true;
+        }
+        registerScreenReceiver();
+        registerNetworkCallback();
     }
 
     @Override
@@ -203,11 +226,184 @@ public final class NetMonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        unregisterNetworkCallback();
+        unregisterScreenReceiver();
         stopAllTasks();
         if (scheduler != null) scheduler.shutdownNow();
         if (probePool != null) probePool.shutdownNow();
         LiveState.setStatus(false, false);
         super.onDestroy();
+    }
+
+    private void registerScreenReceiver() {
+        try {
+            screenReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) return;
+                    String act = intent.getAction();
+                    if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                        onScreenOff();
+                    } else if (Intent.ACTION_SCREEN_ON.equals(act)) {
+                        onScreenOn();
+                    }
+                }
+            };
+            IntentFilter f = new IntentFilter();
+            f.addAction(Intent.ACTION_SCREEN_OFF);
+            f.addAction(Intent.ACTION_SCREEN_ON);
+            registerReceiver(screenReceiver, f);
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterScreenReceiver() {
+        if (screenReceiver != null) {
+            try { unregisterReceiver(screenReceiver); } catch (Throwable ignored) {}
+            screenReceiver = null;
+        }
+    }
+
+    private void registerNetworkCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            Network active = cm.getActiveNetwork();
+            lastNetSignature = buildNetSignature(active);
+            netCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    onNetworkChanged(network);
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    onNetworkChanged(null);
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    onNetworkChanged(network);
+                }
+            };
+            cm.registerDefaultNetworkCallback(netCallback);
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterNetworkCallback() {
+        if (netCallback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(netCallback);
+            } catch (Throwable ignored) {}
+            netCallback = null;
+        }
+    }
+
+    private String buildNetSignature(Network net) {
+        String netId = net != null ? net.toString() : "none";
+        String transport = NetworkProber.detectTransport(this);
+        return netId + "|" + transport;
+    }
+
+    private synchronized void onNetworkChanged(Network net) {
+        String sig = buildNetSignature(net);
+        if (lastNetSignature == null) {
+            lastNetSignature = sig;
+            return;
+        }
+        if (sig.equals(lastNetSignature)) {
+            return;
+        }
+        lastNetSignature = sig;
+
+        if (paused || !LiveState.isRunning()) return;
+        if (!Prefs.isEffectiveAutoRefreshNetwork(this)) return;
+
+        if (netRefreshTask != null) {
+            netRefreshTask.cancel(false);
+        }
+        if (scheduler == null || scheduler.isShutdown()) return;
+        netRefreshTask = scheduler.schedule(() -> {
+            if (paused || !LiveState.isRunning()) return;
+            if (!Prefs.isEffectiveAutoRefreshNetwork(this)) return;
+            if (!screenOn) {
+                String policy = Prefs.getEffectiveScreenOffMode(this);
+                if (Prefs.SCREEN_OFF_OFF.equals(policy)) {
+                    needsRefreshOnScreenOn = true;
+                    return;
+                }
+                long gen = prober.resetWindow();
+                LiveState.resetAll();
+                cancelProbeSchedule();
+                steadyProbeInFlight.set(false);
+                dispatchAsyncProbe(gen, false);
+                startSteadyLoop(gen, getActiveSteadyIntervalSec());
+                return;
+            }
+            startSpeedLoop();
+            startWarmupCycle();
+        }, 1500L, TimeUnit.MILLISECONDS);
+    }
+
+    private synchronized void onScreenOff() {
+        screenOn = false;
+        if (paused || !LiveState.isRunning()) return;
+
+        // Pause 1s speed/notification redraw loop while screen is off
+        stopSpeedLoop();
+
+        String policy = Prefs.getEffectiveScreenOffMode(this);
+        if (Prefs.SCREEN_OFF_OFF.equals(policy)) {
+            cancelProbeSchedule();
+            steadyProbeInFlight.set(false);
+            screenOffPaused = true;
+            needsRefreshOnScreenOn = true;
+        } else if (Prefs.SCREEN_OFF_30S.equals(policy) || Prefs.SCREEN_OFF_60S.equals(policy)) {
+            int sec = Prefs.SCREEN_OFF_60S.equals(policy) ? 60 : 30;
+            cancelProbeSchedule();
+            steadyProbeInFlight.set(false);
+            LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
+            startSteadyLoop(prober.getGeneration(), sec);
+        }
+        // SCREEN_OFF_KEEP: leave existing probe schedule untouched
+    }
+
+    private synchronized void onScreenOn() {
+        screenOn = true;
+        if (paused || !LiveState.isRunning()) return;
+
+        startSpeedLoop();
+        String policy = Prefs.getEffectiveScreenOffMode(this);
+        if (screenOffPaused || needsRefreshOnScreenOn) {
+            screenOffPaused = false;
+            needsRefreshOnScreenOn = false;
+            startWarmupCycle();
+        } else if (!Prefs.SCREEN_OFF_KEEP.equals(policy)) {
+            long gen = prober.getGeneration();
+            cancelProbeSchedule();
+            steadyProbeInFlight.set(false);
+            dispatchAsyncProbe(gen, false);
+            startSteadyLoop(gen, Prefs.getIntervalSec(this));
+        } else {
+            updateNotification(LiveState.getLatest(), true);
+        }
+    }
+
+    private int getActiveSteadyIntervalSec() {
+        if (!screenOn) {
+            String policy = Prefs.getEffectiveScreenOffMode(this);
+            if (Prefs.SCREEN_OFF_60S.equals(policy)) return 60;
+            if (Prefs.SCREEN_OFF_30S.equals(policy)) return 30;
+        }
+        return Prefs.getIntervalSec(this);
+    }
+
+    private synchronized void stopSpeedLoop() {
+        if (speedTask != null) {
+            speedTask.cancel(true);
+            speedTask = null;
+        }
     }
 
     @Override
@@ -316,12 +512,17 @@ public final class NetMonitorService extends Service {
             if (paused || prober.getGeneration() != gen) return;
             LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
             updateNotification(LiveState.getLatest(), true);
-            startSteadyLoop(gen);
+            if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
+                screenOffPaused = true;
+                needsRefreshOnScreenOn = true;
+                return;
+            }
+            startSteadyLoop(gen, getActiveSteadyIntervalSec());
         }, 15000L, TimeUnit.MILLISECONDS));
     }
 
-    private synchronized void startSteadyLoop(final long gen) {
-        int intervalSec = Prefs.getIntervalSec(this);
+    private synchronized void startSteadyLoop(final long gen, final int intervalSec) {
+        int sec = Math.max(2, intervalSec);
         probeSchedule.add(scheduler.scheduleWithFixedDelay(() -> {
             if (paused || prober.getGeneration() != gen) return;
             if (!steadyProbeInFlight.compareAndSet(false, true)) return;
@@ -330,7 +531,7 @@ public final class NetMonitorService extends Service {
             } finally {
                 steadyProbeInFlight.set(false);
             }
-        }, intervalSec, intervalSec, TimeUnit.SECONDS));
+        }, sec, sec, TimeUnit.SECONDS));
     }
 
     private void dispatchAsyncProbe(final long gen, final boolean fastBurst) {
@@ -361,10 +562,11 @@ public final class NetMonitorService extends Service {
 
     private void stopAllTasks() {
         cancelProbeSchedule();
-        if (speedTask != null) {
-            speedTask.cancel(true);
-            speedTask = null;
+        if (netRefreshTask != null) {
+            netRefreshTask.cancel(false);
+            netRefreshTask = null;
         }
+        stopSpeedLoop();
     }
 
     private void createChannel() {

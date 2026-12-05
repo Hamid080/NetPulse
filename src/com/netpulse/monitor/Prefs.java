@@ -26,6 +26,11 @@ public final class Prefs {
     public static final String APP_MODE_NORMAL = "NORMAL";
     public static final String APP_MODE_PRO = "PRO";
 
+    public static final String SCREEN_OFF_KEEP = "KEEP";
+    public static final String SCREEN_OFF_30S = "30S";
+    public static final String SCREEN_OFF_60S = "60S";
+    public static final String SCREEN_OFF_OFF = "OFF";
+
     private static final String KEY_TARGET = "target";
     private static final String KEY_MODE = "mode";
     private static final String KEY_INTERVAL_SEC = "interval_sec";
@@ -40,10 +45,13 @@ public final class Prefs {
     private static final String KEY_APP_MODE = "app_mode";
     private static final String KEY_FIRST_LAUNCH_DONE = "first_launch_done";
     private static final String KEY_NORMAL_SHOW_SPEED = "normal_show_speed";
+    private static final String KEY_NORMAL_SCREEN_OFF_MODE = "normal_screen_off_mode";
     private static final String KEY_PRO_SHOW_TCP = "pro_show_tcp";
     private static final String KEY_PRO_SHOW_RD = "pro_show_rd";
     private static final String KEY_PRO_SHOW_JITTER = "pro_show_jitter";
     private static final String KEY_PRO_SHOW_LOSS = "pro_show_loss";
+    private static final String KEY_AUTO_REFRESH_NET = "auto_refresh_network";
+    private static final String KEY_PRO_SCREEN_OFF_MODE = "pro_screen_off_mode";
 
     private Prefs() {}
 
@@ -187,6 +195,46 @@ public final class Prefs {
 
     public static void setProShowLoss(Context ctx, boolean show) {
         sp(ctx).edit().putBoolean(KEY_PRO_SHOW_LOSS, show).apply();
+    }
+
+    public static boolean isAutoRefreshNetwork(Context ctx) {
+        return sp(ctx).getBoolean(KEY_AUTO_REFRESH_NET, true);
+    }
+
+    public static void setAutoRefreshNetwork(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_AUTO_REFRESH_NET, enabled).apply();
+    }
+
+    public static boolean isEffectiveAutoRefreshNetwork(Context ctx) {
+        return !isProMode(ctx) || isAutoRefreshNetwork(ctx);
+    }
+
+    public static String getProScreenOffMode(Context ctx) {
+        String v = sp(ctx).getString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_30S);
+        if (SCREEN_OFF_KEEP.equals(v) || SCREEN_OFF_60S.equals(v) || SCREEN_OFF_OFF.equals(v)) {
+            return v;
+        }
+        return SCREEN_OFF_30S;
+    }
+
+    public static void setProScreenOffMode(Context ctx, String mode) {
+        String clean = (SCREEN_OFF_KEEP.equals(mode) || SCREEN_OFF_60S.equals(mode) || SCREEN_OFF_OFF.equals(mode))
+                ? mode : SCREEN_OFF_30S;
+        sp(ctx).edit().putString(KEY_PRO_SCREEN_OFF_MODE, clean).apply();
+    }
+
+    public static String getNormalScreenOffMode(Context ctx) {
+        String v = sp(ctx).getString(KEY_NORMAL_SCREEN_OFF_MODE, SCREEN_OFF_30S);
+        return SCREEN_OFF_OFF.equals(v) ? SCREEN_OFF_OFF : SCREEN_OFF_30S;
+    }
+
+    public static void setNormalScreenOffMode(Context ctx, String mode) {
+        String clean = SCREEN_OFF_OFF.equals(mode) ? SCREEN_OFF_OFF : SCREEN_OFF_30S;
+        sp(ctx).edit().putString(KEY_NORMAL_SCREEN_OFF_MODE, clean).apply();
+    }
+
+    public static String getEffectiveScreenOffMode(Context ctx) {
+        return isProMode(ctx) ? getProScreenOffMode(ctx) : getNormalScreenOffMode(ctx);
     }
 
     public static boolean isAutoStart(Context ctx) {

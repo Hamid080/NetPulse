@@ -60,6 +60,9 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private SparklineView sparklineView;
 
     // Speed burst & diagnostics views
+    private TextView tvToolsHeader;
+    private LinearLayout toolsBody;
+    private boolean toolsExpandedInNormal = false;
     private final int[] burstSizes = new int[]{1, 2, 3, 5, 10, 25, 50, 100};
     private final List<Button> burstSizeButtons = new ArrayList<>();
     private Button btnDownloadBurst;
@@ -71,6 +74,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private LinearLayout normalSettingsCard;
     private Button btnNormalSpeedOn;
     private Button btnNormalSpeedOff;
+    private Button btnNormalScreen30s;
+    private Button btnNormalScreenOff;
     private LinearLayout proSettingsCard;
     private EditText etTarget;
     private LinearLayout presetsContainer;
@@ -94,6 +99,12 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnProShowRd;
     private Button btnProShowJitter;
     private Button btnProShowLoss;
+    private Button btnAutoRefreshOn;
+    private Button btnAutoRefreshOff;
+    private Button btnProScreenKeep;
+    private Button btnProScreen30s;
+    private Button btnProScreen60s;
+    private Button btnProScreenOff;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -261,7 +272,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         tvNetStatus = makeText("Probing real internet…", 12, 0xFF94A3B8, true);
         gradeCol.addView(tvNetStatus);
 
-        tvLiveSpeed = makeText("↓ 0 B/s\n↑ 0 B/s", 13, 0xFFCBD5E1, true);
+        tvLiveSpeed = makeText("↓ 0\n↑ 0", 13, 0xFFCBD5E1, true);
         tvLiveSpeed.setGravity(Gravity.END);
         heroTop.addView(tvLiveSpeed);
 
@@ -317,14 +328,25 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         sparklineView = new SparklineView(this);
         graphCard.addView(sparklineView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
 
-        // 4. SPEED BURST & IP TOOLS CARD (before Target & Notification settings)
+        // 4. SPEED BURST & IP TOOLS CARD (collapsible in Normal Mode)
         LinearLayout toolsCard = makeCard();
         root.addView(toolsCard, lpMatchWrap(0, 0, 0, dp(12)));
 
-        toolsCard.addView(makeText("Speed Burst & Exit IP", 13, 0xFFE2E8F0, true),
-                lpMatchWrap(0, 0, 0, dp(8)));
+        tvToolsHeader = makeText("Speed Burst & Exit IP", 13, 0xFFE2E8F0, true);
+        tvToolsHeader.setPadding(0, dp(2), 0, dp(2));
+        tvToolsHeader.setOnClickListener(v -> {
+            if (!Prefs.isProMode(this)) {
+                toolsExpandedInNormal = !toolsExpandedInNormal;
+                refreshConfigButtons();
+            }
+        });
+        toolsCard.addView(tvToolsHeader, lpMatchWrap(0, 0, 0, 0));
 
-        toolsCard.addView(makeText("Burst Size (MB)", 12, 0xFF94A3B8, true),
+        toolsBody = new LinearLayout(this);
+        toolsBody.setOrientation(LinearLayout.VERTICAL);
+        toolsCard.addView(toolsBody, lpMatchWrap(0, dp(8), 0, 0));
+
+        toolsBody.addView(makeText("Burst Size (MB)", 12, 0xFF94A3B8, true),
                 lpMatchWrap(0, 0, 0, dp(6)));
 
         HorizontalScrollView burstScroll = new HorizontalScrollView(this);
@@ -332,7 +354,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         LinearLayout burstRow = new LinearLayout(this);
         burstRow.setOrientation(LinearLayout.HORIZONTAL);
         burstScroll.addView(burstRow);
-        toolsCard.addView(burstScroll, lpMatchWrap(0, 0, 0, dp(10)));
+        toolsBody.addView(burstScroll, lpMatchWrap(0, 0, 0, dp(10)));
 
         burstSizeButtons.clear();
         for (int i = 0; i < burstSizes.length; i++) {
@@ -349,7 +371,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         LinearLayout burstBtns = new LinearLayout(this);
         burstBtns.setOrientation(LinearLayout.HORIZONTAL);
-        toolsCard.addView(burstBtns, lpMatchWrap(0, 0, 0, dp(8)));
+        toolsBody.addView(burstBtns, lpMatchWrap(0, 0, 0, dp(8)));
 
         btnDownloadBurst = makePillButton("↓ Download (3MB)", 0xFF1E293B, 0xFF4ADE80);
         btnDownloadBurst.setOnClickListener(v -> runDownloadBurst());
@@ -363,32 +385,54 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         btnCheckIp = makePillButton("Check Exit IP / Mullvad", 0xFF1E293B, 0xFF38BDF8);
         btnCheckIp.setOnClickListener(v -> runIpCheck());
-        toolsCard.addView(btnCheckIp, lpMatchWrap(0, 0, 0, dp(8)));
+        toolsBody.addView(btnCheckIp, lpMatchWrap(0, 0, 0, dp(8)));
 
         tvDiagOutput = makeText("Choose burst size (1–100 MB) and tap Download, Upload, or Check Exit IP.", 12, 0xFF94A3B8, false);
         tvDiagOutput.setPadding(dp(10), dp(8), dp(10), dp(8));
         tvDiagOutput.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
-        toolsCard.addView(tvDiagOutput);
+        toolsBody.addView(tvDiagOutput);
 
         // 5a. NORMAL MODE SIMPLE SETTINGS CARD
         normalSettingsCard = makeCard();
         root.addView(normalSettingsCard, lpMatchWrap(0, 0, 0, dp(12)));
 
-        normalSettingsCard.addView(makeText("Notification Speed (Total ↕)", 13, 0xFFE2E8F0, true),
+        normalSettingsCard.addView(makeText("Show Speed in Notification (Total ↕)", 13, 0xFFE2E8F0, true),
                 lpMatchWrap(0, 0, 0, dp(8)));
 
         LinearLayout normSpdRow = new LinearLayout(this);
         normSpdRow.setOrientation(LinearLayout.HORIZONTAL);
-        normalSettingsCard.addView(normSpdRow, lpMatchWrap(0, 0, 0, 0));
+        normalSettingsCard.addView(normSpdRow, lpMatchWrap(0, 0, 0, dp(12)));
 
-        btnNormalSpeedOn = makeChoiceButton("Show Speed");
+        btnNormalSpeedOn = makeChoiceButton("On");
         btnNormalSpeedOn.setOnClickListener(v -> setNormalShowSpeed(true));
-        btnNormalSpeedOff = makeChoiceButton("Quality Only");
+        btnNormalSpeedOff = makeChoiceButton("Off");
         btnNormalSpeedOff.setOnClickListener(v -> setNormalShowSpeed(false));
 
         normSpdRow.addView(btnNormalSpeedOn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         normSpdRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         normSpdRow.addView(btnNormalSpeedOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        normalSettingsCard.addView(makeText("Screen-Off Probing", 13, 0xFFE2E8F0, true),
+                lpMatchWrap(0, 0, 0, dp(8)));
+
+        LinearLayout normScreenRow = new LinearLayout(this);
+        normScreenRow.setOrientation(LinearLayout.HORIZONTAL);
+        normalSettingsCard.addView(normScreenRow, lpMatchWrap(0, 0, 0, 0));
+
+        btnNormalScreen30s = makeChoiceButton("30s (Save Battery)");
+        btnNormalScreen30s.setOnClickListener(v -> {
+            Prefs.setNormalScreenOffMode(this, Prefs.SCREEN_OFF_30S);
+            refreshConfigButtons();
+        });
+        btnNormalScreenOff = makeChoiceButton("Off (Pause)");
+        btnNormalScreenOff.setOnClickListener(v -> {
+            Prefs.setNormalScreenOffMode(this, Prefs.SCREEN_OFF_OFF);
+            refreshConfigButtons();
+        });
+
+        normScreenRow.addView(btnNormalScreen30s, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        normScreenRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        normScreenRow.addView(btnNormalScreenOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 5b. PRO MODE TARGET, PROBE & NOTIFICATION SETTINGS CARD
         LinearLayout cfgCard = makeCard();
@@ -580,6 +624,62 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         proMetRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         proMetRow.addView(btnProShowLoss, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Pro Mode: Auto-Refresh on Network / VPN / Carrier Switch
+        cfgCard.addView(makeText("Auto-Refresh on Network / VPN Change", 12, 0xFF94A3B8, true), lpMatchWrap(0, dp(10), 0, dp(6)));
+        LinearLayout autoRefRow = new LinearLayout(this);
+        autoRefRow.setOrientation(LinearLayout.HORIZONTAL);
+        cfgCard.addView(autoRefRow, lpMatchWrap(0, 0, 0, dp(10)));
+
+        btnAutoRefreshOn = makeChoiceButton("On");
+        btnAutoRefreshOn.setOnClickListener(v -> {
+            Prefs.setAutoRefreshNetwork(this, true);
+            refreshConfigButtons();
+        });
+        btnAutoRefreshOff = makeChoiceButton("Off");
+        btnAutoRefreshOff.setOnClickListener(v -> {
+            Prefs.setAutoRefreshNetwork(this, false);
+            refreshConfigButtons();
+        });
+
+        autoRefRow.addView(btnAutoRefreshOn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        autoRefRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        autoRefRow.addView(btnAutoRefreshOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Pro Mode: Screen-Off Probing Policy
+        cfgCard.addView(makeText("Screen-Off Probing", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout proScreenRow = new LinearLayout(this);
+        proScreenRow.setOrientation(LinearLayout.HORIZONTAL);
+        cfgCard.addView(proScreenRow, lpMatchWrap(0, 0, 0, 0));
+
+        btnProScreenKeep = makeChoiceButton("Keep");
+        btnProScreenKeep.setOnClickListener(v -> {
+            Prefs.setProScreenOffMode(this, Prefs.SCREEN_OFF_KEEP);
+            refreshConfigButtons();
+        });
+        btnProScreen30s = makeChoiceButton("30s");
+        btnProScreen30s.setOnClickListener(v -> {
+            Prefs.setProScreenOffMode(this, Prefs.SCREEN_OFF_30S);
+            refreshConfigButtons();
+        });
+        btnProScreen60s = makeChoiceButton("1 min");
+        btnProScreen60s.setOnClickListener(v -> {
+            Prefs.setProScreenOffMode(this, Prefs.SCREEN_OFF_60S);
+            refreshConfigButtons();
+        });
+        btnProScreenOff = makeChoiceButton("Off");
+        btnProScreenOff.setOnClickListener(v -> {
+            Prefs.setProScreenOffMode(this, Prefs.SCREEN_OFF_OFF);
+            refreshConfigButtons();
+        });
+
+        proScreenRow.addView(btnProScreenKeep, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proScreenRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        proScreenRow.addView(btnProScreen30s, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proScreenRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        proScreenRow.addView(btnProScreen60s, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proScreenRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        proScreenRow.addView(btnProScreenOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         refreshConfigButtons();
 
         // 6. BACKGROUND & AUTOSTART CARD (at the end)
@@ -716,6 +816,9 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     private void setAppMode(String mode) {
         Prefs.setAppMode(this, mode);
+        if (Prefs.APP_MODE_NORMAL.equals(mode)) {
+            toolsExpandedInNormal = false;
+        }
         onNotifPrefChanged();
     }
 
@@ -738,9 +841,21 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         normalSettingsCard.setVisibility(isPro ? View.GONE : View.VISIBLE);
         proSettingsCard.setVisibility(isPro ? View.VISIBLE : View.GONE);
 
+        if (isPro) {
+            toolsBody.setVisibility(View.VISIBLE);
+            tvToolsHeader.setText("Speed Burst & Exit IP");
+        } else {
+            toolsBody.setVisibility(toolsExpandedInNormal ? View.VISIBLE : View.GONE);
+            tvToolsHeader.setText(toolsExpandedInNormal ? "Speed Burst & Exit IP ▾" : "Speed Burst & Exit IP ▸");
+        }
+
         boolean normSpd = Prefs.isNormalShowSpeed(this);
         styleChoice(btnNormalSpeedOn, normSpd);
         styleChoice(btnNormalSpeedOff, !normSpd);
+
+        String normScreen = Prefs.getNormalScreenOffMode(this);
+        styleChoice(btnNormalScreen30s, Prefs.SCREEN_OFF_30S.equals(normScreen));
+        styleChoice(btnNormalScreenOff, Prefs.SCREEN_OFF_OFF.equals(normScreen));
 
         String mode = Prefs.getMode(this);
         styleChoice(btnModeFull, Prefs.MODE_FULL_HTTPS.equals(mode));
@@ -775,6 +890,16 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         styleChoice(btnProShowRd, Prefs.isProShowRd(this));
         styleChoice(btnProShowJitter, Prefs.isProShowJitter(this));
         styleChoice(btnProShowLoss, Prefs.isProShowLoss(this));
+
+        boolean autoRef = Prefs.isAutoRefreshNetwork(this);
+        styleChoice(btnAutoRefreshOn, autoRef);
+        styleChoice(btnAutoRefreshOff, !autoRef);
+
+        String proScreen = Prefs.getProScreenOffMode(this);
+        styleChoice(btnProScreenKeep, Prefs.SCREEN_OFF_KEEP.equals(proScreen));
+        styleChoice(btnProScreen30s, Prefs.SCREEN_OFF_30S.equals(proScreen));
+        styleChoice(btnProScreen60s, Prefs.SCREEN_OFF_60S.equals(proScreen));
+        styleChoice(btnProScreenOff, Prefs.SCREEN_OFF_OFF.equals(proScreen));
 
         int burstMb = Prefs.getBurstMb(this);
         for (int i = 0; i < burstSizes.length; i++) {
