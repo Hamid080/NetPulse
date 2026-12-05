@@ -118,6 +118,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         if (!Prefs.isFirstLaunchDone(this)) {
             showFirstLaunchModeDialog();
+        } else {
+            checkForUpdates(false);
         }
     }
 
@@ -790,30 +792,131 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         footer.setPadding(dp(8), dp(6), dp(8), dp(12));
         root.addView(footer, lpMatchWrap(0, dp(2), 0, 0));
 
-        String verName = "";
-        try {
-            verName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception ignored) {}
-        String verLine = (verName != null && !verName.isEmpty()) ? ("NetPulse v" + verName) : "NetPulse";
+        String verName = getInstalledVersion();
+        String verLine = !verName.isEmpty() ? ("NetPulse v" + verName) : "NetPulse";
         TextView tvVer = makeText(verLine + " • Open Source", 11.5f, 0xFF64748B, false);
         tvVer.setGravity(Gravity.CENTER);
         footer.addView(tvVer, lpWrapWrap(0, 0, 0, dp(4)));
 
-        TextView tvRepo = makeText("github.com/Hamid080/NetPulse", 12.5f, 0xFF38BDF8, true);
+        LinearLayout footerLinks = new LinearLayout(this);
+        footerLinks.setOrientation(LinearLayout.HORIZONTAL);
+        footerLinks.setGravity(Gravity.CENTER);
+        footer.addView(footerLinks, lpWrapWrap(0, 0, 0, 0));
+
+        TextView tvRepo = makeText("github.com/Hamid080/NetPulse", 12, 0xFF38BDF8, true);
         tvRepo.setPaintFlags(tvRepo.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
-        tvRepo.setPadding(dp(12), dp(6), dp(12), dp(6));
-        tvRepo.setGravity(Gravity.CENTER);
-        tvRepo.setOnClickListener(v -> {
-            try {
-                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Hamid080/NetPulse"));
-                startActivity(i);
-            } catch (Exception e) {
-                Toast.makeText(this, "https://github.com/Hamid080/NetPulse", Toast.LENGTH_LONG).show();
-            }
-        });
-        footer.addView(tvRepo);
+        tvRepo.setPadding(dp(8), dp(6), dp(8), dp(6));
+        tvRepo.setOnClickListener(v -> openUrl("https://github.com/Hamid080/NetPulse"));
+        footerLinks.addView(tvRepo);
+
+        footerLinks.addView(makeText("•", 12, 0xFF475569, false));
+
+        TextView tvCheckUpd = makeText("Check for Updates", 12, 0xFF4ADE80, true);
+        tvCheckUpd.setPaintFlags(tvCheckUpd.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        tvCheckUpd.setPadding(dp(8), dp(6), dp(8), dp(6));
+        tvCheckUpd.setOnClickListener(v -> checkForUpdates(true));
+        footerLinks.addView(tvCheckUpd);
 
         setContentView(scroll);
+    }
+
+    private String getInstalledVersion() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return v != null ? v.trim() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, url, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void checkForUpdates(boolean manual) {
+        long now = System.currentTimeMillis();
+        long sixHoursMs = 6L * 60L * 60L * 1000L;
+        if (!manual && (now - Prefs.getLastUpdateCheckMs(this)) < sixHoursMs) {
+            return;
+        }
+        Prefs.setLastUpdateCheckMs(this, now);
+        if (manual) {
+            Toast.makeText(this, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show();
+        }
+        final String curVer = getInstalledVersion();
+        diagExec.execute(() -> {
+            UpdateChecker.UpdateInfo info = UpdateChecker.checkLatest(curVer);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (info.ok && info.hasUpdate) {
+                    showUpdateDialog(info, curVer);
+                } else if (manual) {
+                    if (!info.ok) {
+                        Toast.makeText(this, "Update check failed: " + info.error, Toast.LENGTH_SHORT).show();
+                    } else {
+                        String shown = curVer.isEmpty() ? "" : (" (v" + curVer + ")");
+                        Toast.makeText(this, "You're on the latest version" + shown, Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        });
+    }
+
+    private void showUpdateDialog(UpdateChecker.UpdateInfo info, String currentVer) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
+        box.setBackground(makeRoundedBg(0xFF0F172A, 0xFF38BDF8, dp(18)));
+
+        box.addView(makeText("Update Available", 18, 0xFFF8FAFC, true), lpMatchWrap(0, 0, 0, dp(4)));
+
+        String curLabel = currentVer.isEmpty() ? "current" : ("v" + currentVer);
+        box.addView(makeText(curLabel + "  →  " + info.latestTag, 13.5f, 0xFF4ADE80, true),
+                lpMatchWrap(0, 0, 0, dp(10)));
+
+        if (info.notes != null && !info.notes.isEmpty()) {
+            TextView tvNotes = makeText(info.notes, 12.5f, 0xFFCBD5E1, false);
+            tvNotes.setLineSpacing(dp(2), 1f);
+            tvNotes.setPadding(dp(10), dp(8), dp(10), dp(8));
+            tvNotes.setBackground(makeRoundedBg(0xFF131B2E, 0xFF1E293B, dp(10)));
+            box.addView(tvNotes, lpMatchWrap(0, 0, 0, dp(12)));
+        }
+
+        TextView tvLink = makeText(info.downloadUrl, 11, 0xFF38BDF8, false);
+        tvLink.setPaintFlags(tvLink.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        tvLink.setOnClickListener(v -> openUrl(info.downloadUrl));
+        box.addView(tvLink, lpMatchWrap(0, 0, 0, dp(14)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setCancelable(true)
+                .create();
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(btnRow, lpMatchWrap(0, 0, 0, 0));
+
+        Button btnLater = makePillButton("Later", 0xFF1E293B, 0xFFCBD5E1);
+        btnLater.setOnClickListener(v -> dialog.dismiss());
+        btnRow.addView(btnLater, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+
+        Button btnDownload = makePillButton("Download APK", 0xFF0284C7, 0xFFFFFFFF);
+        btnDownload.setOnClickListener(v -> {
+            dialog.dismiss();
+            openUrl(info.downloadUrl);
+        });
+        btnRow.addView(btnDownload, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
+
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+        }
+        dialog.show();
     }
 
     private void applyTarget(String raw) {

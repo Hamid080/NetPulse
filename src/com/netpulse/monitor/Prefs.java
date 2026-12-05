@@ -50,6 +50,7 @@ public final class Prefs {
     private static final String KEY_PRO_SHOW_LOSS = "pro_show_loss";
     private static final String KEY_AUTO_REFRESH_NET = "auto_refresh_network";
     private static final String KEY_PRO_SCREEN_OFF_MODE = "pro_screen_off_mode";
+    private static final String KEY_LAST_UPDATE_CHECK = "last_update_check_ms";
 
     private Prefs() {}
 
@@ -263,6 +264,14 @@ public final class Prefs {
 
     public static void setRunning(Context ctx, boolean running) {
         sp(ctx).edit().putBoolean(KEY_RUNNING, running).apply();
+    }
+
+    public static long getLastUpdateCheckMs(Context ctx) {
+        return sp(ctx).getLong(KEY_LAST_UPDATE_CHECK, 0L);
+    }
+
+    public static void setLastUpdateCheckMs(Context ctx, long ms) {
+        sp(ctx).edit().putLong(KEY_LAST_UPDATE_CHECK, ms).apply();
     }
 
     public static List<String> getSavedTargets(Context ctx) {

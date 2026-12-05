@@ -1,0 +1,155 @@
+name: Build & Release NetPulse APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Resolve version & Android SDK tools
+        id: meta
+        run: |
+          VERSION=$(python3 -c "import re; t=open('AndroidManifest.xml').read(); print(re.search(r'android:versionName=\"([^\"]+)\"', t).group(1))")
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+          ANDROID_JAR="${ANDROID_HOME}/platforms/android-34/android.jar"
+          if [ ! -f "$ANDROID_JAR" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          fi
+          BT_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
+          echo "android_jar=${ANDROID_JAR}" >> "$GITHUB_OUTPUT"
+          echo "bt_dir=${BT_DIR}" >> "$GITHUB_OUTPUT"
+          echo "Building NetPulse ${TAG} using ${BT_DIR}"
+
+      - name: Build, 4-byte align & sign NetPulse.apk
+        env:
+          NETPULSE_KEYSTORE_B64: ${{ secrets.NETPULSE_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          BT_DIR="${{ steps.meta.outputs.bt_dir }}"
+          ANDROID_JAR="${{ steps.meta.outputs.android_jar }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+
+          mkdir -p build/gen build/classes build/dex
+
+          echo "[1/5] Compiling resources with aapt2..."
+          "$BT_DIR/aapt2" compile --dir res -o build/res.zip
+
+          echo "[2/5] Linking resources & generating R.java..."
+          "$BT_DIR/aapt2" link \
+            -o build/unsigned.apk \
+            -I "$ANDROID_JAR" \
+            --manifest AndroidManifest.xml \
+            --java build/gen \
+            build/res.zip
+
+          echo "[3/5] Compiling Java sources..."
+          JAVA_FILES=()
+          while IFS= read -r f; do JAVA_FILES+=("$f"); done < <(find build/gen src -name "*.java" | sort)
+          javac --release 11 -cp "$ANDROID_JAR" -d build/classes "${JAVA_FILES[@]}"
+
+          echo "[4/5] Building classes.dex with d8..."
+          CLASS_FILES=()
+          while IFS= read -r f; do CLASS_FILES+=("$f"); done < <(find build/classes -name "*.class" | sort)
+          "$BT_DIR/d8" --min-api 26 --lib "$ANDROID_JAR" --output build/dex "${CLASS_FILES[@]}"
+
+          echo "[5/5] Packaging, 4-byte aligning & signing NetPulse.apk..."
+          python3 - build/unsigned.apk build/dex/classes.dex build/aligned.apk << 'PYEOF'
+          import sys, zipfile
+          unsigned_apk, dex_path, aligned_apk = sys.argv[1], sys.argv[2], sys.argv[3]
+          def write_entry(zout, filename, data, compress_type):
+              zi = zipfile.ZipInfo(filename, date_time=(2026, 1, 1, 0, 0, 0))
+              zi.compress_type = compress_type
+              zi.external_attr = 0o644 << 16
+              if compress_type == zipfile.ZIP_STORED:
+                  header_off = zout.fp.tell()
+                  fn_len = len(filename.encode('utf-8'))
+                  data_off = header_off + 30 + fn_len
+                  pad = (4 - (data_off % 4)) % 4
+                  if pad:
+                      zi.extra = b'\x00' * pad
+              zout.writestr(zi, data)
+          with zipfile.ZipFile(unsigned_apk, 'r') as zin, zipfile.ZipFile(aligned_apk, 'w') as zout:
+              for info in zin.infolist():
+                  raw = zin.read(info.filename)
+                  comp = zipfile.ZIP_STORED if info.filename == 'resources.arsc' or info.compress_type == zipfile.ZIP_STORED else zipfile.ZIP_DEFLATED
+                  write_entry(zout, info.filename, raw, comp)
+              with open(dex_path, 'rb') as df:
+                  write_entry(zout, 'classes.dex', df.read(), zipfile.ZIP_STORED)
+          PYEOF
+
+          if [ -n "${NETPULSE_KEYSTORE_B64}" ]; then
+            echo "${NETPULSE_KEYSTORE_B64}" | base64 -d > build/netpulse.keystore
+          else
+            keytool -genkeypair -v \
+              -keystore build/netpulse.keystore \
+              -alias netpulse \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass netpulse -keypass netpulse \
+              -dname "CN=NetPulse, OU=Mobile, O=NetPulse, L=Unknown, ST=Unknown, C=US" >/dev/null 2>&1
+          fi
+
+          "$BT_DIR/apksigner" sign \
+            --ks build/netpulse.keystore \
+            --ks-key-alias netpulse \
+            --ks-pass pass:netpulse \
+            --key-pass pass:netpulse \
+            --out build/NetPulse.apk \
+            build/aligned.apk
+
+          "$BT_DIR/apksigner" verify build/NetPulse.apk
+
+          python3 - build/NetPulse.apk << 'PYEOF'
+          import sys, zipfile, struct
+          path = sys.argv[1]
+          with open(path, 'rb') as f:
+              blob = f.read()
+          with zipfile.ZipFile(path, 'r') as z:
+              names = set(z.namelist())
+              for req in ('AndroidManifest.xml', 'resources.arsc', 'classes.dex'):
+                  assert req in names, f'Missing {req}'
+              for info in z.infolist():
+                  if info.filename in ('resources.arsc', 'classes.dex') or info.compress_type == zipfile.ZIP_STORED:
+                      off = info.header_offset
+                      sig, ver, flag, comp, mt, md, crc, csz, usz, fnlen, exlen = struct.unpack_from('<IHHHHHIIIHH', blob, off)
+                      assert comp == 0, f'{info.filename} must be ZIP_STORED'
+                      data_off = off + 30 + fnlen + exlen
+                      assert data_off % 4 == 0, f'{info.filename} not 4-byte aligned'
+          print('APK alignment & structure verified.')
+          PYEOF
+
+          cp build/NetPulse.apk "build/NetPulse-${TAG}.apk"
+          ls -lh build/NetPulse.apk "build/NetPulse-${TAG}.apk"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: NetPulse ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            build/NetPulse.apk
+            build/NetPulse-${{ steps.meta.outputs.tag }}.apk
