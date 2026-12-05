@@ -2,6 +2,7 @@ package com.netpulse.monitor;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -43,6 +44,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnRefresh;
     private Button btnPauseResume;
     private Button btnExit;
+    private Button btnAppNormal;
+    private Button btnAppPro;
     private TextView tvScore;
     private TextView tvGrade;
     private TextView tvNetStatus;
@@ -65,6 +68,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private TextView tvDiagOutput;
 
     // Config views
+    private LinearLayout normalSettingsCard;
+    private Button btnNormalSpeedOn;
+    private Button btnNormalSpeedOff;
+    private LinearLayout proSettingsCard;
     private EditText etTarget;
     private LinearLayout presetsContainer;
     private Button btnModeFull;
@@ -83,6 +90,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnMetricAvg1;
     private Button btnMetricAvg2;
     private Button btnMetricAvg3;
+    private Button btnProShowTcp;
+    private Button btnProShowRd;
+    private Button btnProShowJitter;
+    private Button btnProShowLoss;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -93,6 +104,28 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         if (!LiveState.isRunning()) {
             NetMonitorService.startService(this);
         }
+
+        if (!Prefs.isFirstLaunchDone(this)) {
+            showFirstLaunchModeDialog();
+        }
+    }
+
+    private void showFirstLaunchModeDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Choose NetPulse Mode")
+                .setMessage("• Normal: Mellow 1-line notification (Health % + optional Total speed), simple controls.\n\n"
+                        + "• Pro: Full metrics in notification (TCP, RD, Jitter, Loss), action buttons, and custom target/probe settings.\n\n"
+                        + "You can switch anytime from the top bar.")
+                .setCancelable(false)
+                .setNegativeButton("Normal", (d, w) -> {
+                    Prefs.setFirstLaunchDone(this, true);
+                    setAppMode(Prefs.APP_MODE_NORMAL);
+                })
+                .setPositiveButton("Pro", (d, w) -> {
+                    Prefs.setFirstLaunchDone(this, true);
+                    setAppMode(Prefs.APP_MODE_PRO);
+                })
+                .show();
     }
 
     @Override
@@ -189,6 +222,22 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             finishAffinity();
         });
         topBar.addView(btnExit);
+
+        // 1b. MODE SWITCH BAR (Normal / Pro)
+        LinearLayout modeBar = new LinearLayout(this);
+        modeBar.setOrientation(LinearLayout.HORIZONTAL);
+        modeBar.setPadding(dp(3), dp(3), dp(3), dp(3));
+        modeBar.setBackground(makeRoundedBg(0xFF131B2E, 0xFF1E293B, dp(12)));
+        root.addView(modeBar, lpMatchWrap(0, 0, 0, dp(12)));
+
+        btnAppNormal = makeChoiceButton("Normal");
+        btnAppNormal.setOnClickListener(v -> setAppMode(Prefs.APP_MODE_NORMAL));
+        btnAppPro = makeChoiceButton("Pro");
+        btnAppPro.setOnClickListener(v -> setAppMode(Prefs.APP_MODE_PRO));
+
+        modeBar.addView(btnAppNormal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        modeBar.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
+        modeBar.addView(btnAppPro, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // 2. HERO QUALITY CARD
         LinearLayout hero = makeCard();
@@ -321,8 +370,29 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         tvDiagOutput.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
         toolsCard.addView(tvDiagOutput);
 
-        // 5. TARGET, PROBE & NOTIFICATION SETTINGS CARD
+        // 5a. NORMAL MODE SIMPLE SETTINGS CARD
+        normalSettingsCard = makeCard();
+        root.addView(normalSettingsCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        normalSettingsCard.addView(makeText("Notification Speed (Total ↕)", 13, 0xFFE2E8F0, true),
+                lpMatchWrap(0, 0, 0, dp(8)));
+
+        LinearLayout normSpdRow = new LinearLayout(this);
+        normSpdRow.setOrientation(LinearLayout.HORIZONTAL);
+        normalSettingsCard.addView(normSpdRow, lpMatchWrap(0, 0, 0, 0));
+
+        btnNormalSpeedOn = makeChoiceButton("Show Speed");
+        btnNormalSpeedOn.setOnClickListener(v -> setNormalShowSpeed(true));
+        btnNormalSpeedOff = makeChoiceButton("Quality Only");
+        btnNormalSpeedOff.setOnClickListener(v -> setNormalShowSpeed(false));
+
+        normSpdRow.addView(btnNormalSpeedOn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        normSpdRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        normSpdRow.addView(btnNormalSpeedOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 5b. PRO MODE TARGET, PROBE & NOTIFICATION SETTINGS CARD
         LinearLayout cfgCard = makeCard();
+        proSettingsCard = cfgCard;
         root.addView(cfgCard, lpMatchWrap(0, 0, 0, dp(12)));
 
         cfgCard.addView(makeText("Target IP or Domain (:port optional)", 13, 0xFFE2E8F0, true),
@@ -460,7 +530,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         cfgCard.addView(makeText("Notification Metrics Normalization", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout metAvgRow = new LinearLayout(this);
         metAvgRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(metAvgRow, lpMatchWrap(0, 0, 0, 0));
+        cfgCard.addView(metAvgRow, lpMatchWrap(0, 0, 0, dp(10)));
 
         btnMetricAvg1 = makeChoiceButton("Instant");
         btnMetricAvg1.setOnClickListener(v -> setNotifMetricAvg(1));
@@ -474,6 +544,41 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         metAvgRow.addView(btnMetricAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
         metAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         metAvgRow.addView(btnMetricAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+
+        // Pro Mode: Individual toggles for which metrics appear in notification line 2
+        cfgCard.addView(makeText("Notification Metrics Visible", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout proMetRow = new LinearLayout(this);
+        proMetRow.setOrientation(LinearLayout.HORIZONTAL);
+        cfgCard.addView(proMetRow, lpMatchWrap(0, 0, 0, 0));
+
+        btnProShowTcp = makeChoiceButton("TCP");
+        btnProShowTcp.setOnClickListener(v -> {
+            Prefs.setProShowTcp(this, !Prefs.isProShowTcp(this));
+            onNotifPrefChanged();
+        });
+        btnProShowRd = makeChoiceButton("RD");
+        btnProShowRd.setOnClickListener(v -> {
+            Prefs.setProShowRd(this, !Prefs.isProShowRd(this));
+            onNotifPrefChanged();
+        });
+        btnProShowJitter = makeChoiceButton("Jitter");
+        btnProShowJitter.setOnClickListener(v -> {
+            Prefs.setProShowJitter(this, !Prefs.isProShowJitter(this));
+            onNotifPrefChanged();
+        });
+        btnProShowLoss = makeChoiceButton("Loss");
+        btnProShowLoss.setOnClickListener(v -> {
+            Prefs.setProShowLoss(this, !Prefs.isProShowLoss(this));
+            onNotifPrefChanged();
+        });
+
+        proMetRow.addView(btnProShowTcp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proMetRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        proMetRow.addView(btnProShowRd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proMetRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        proMetRow.addView(btnProShowJitter, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proMetRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        proMetRow.addView(btnProShowLoss, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         refreshConfigButtons();
 
@@ -576,6 +681,20 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     private void setNotifMetricAvg(int count) {
         Prefs.setNotifMetricAvgCount(this, count);
+        onNotifPrefChanged();
+    }
+
+    private void setAppMode(String mode) {
+        Prefs.setAppMode(this, mode);
+        onNotifPrefChanged();
+    }
+
+    private void setNormalShowSpeed(boolean show) {
+        Prefs.setNormalShowSpeed(this, show);
+        onNotifPrefChanged();
+    }
+
+    private void onNotifPrefChanged() {
         refreshConfigButtons();
         if (LiveState.isRunning()) {
             NetMonitorService.sendAction(this, NetMonitorService.ACTION_UPDATE_ICON);
@@ -583,6 +702,16 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     }
 
     private void refreshConfigButtons() {
+        boolean isPro = Prefs.isProMode(this);
+        styleChoice(btnAppNormal, !isPro);
+        styleChoice(btnAppPro, isPro);
+        normalSettingsCard.setVisibility(isPro ? View.GONE : View.VISIBLE);
+        proSettingsCard.setVisibility(isPro ? View.VISIBLE : View.GONE);
+
+        boolean normSpd = Prefs.isNormalShowSpeed(this);
+        styleChoice(btnNormalSpeedOn, normSpd);
+        styleChoice(btnNormalSpeedOff, !normSpd);
+
         String mode = Prefs.getMode(this);
         styleChoice(btnModeFull, Prefs.MODE_FULL_HTTPS.equals(mode));
         styleChoice(btnModeTcp, Prefs.MODE_TCP_ONLY.equals(mode));
@@ -611,6 +740,11 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         styleChoice(btnMetricAvg1, metAvg == 1);
         styleChoice(btnMetricAvg2, metAvg == 2);
         styleChoice(btnMetricAvg3, metAvg == 3);
+
+        styleChoice(btnProShowTcp, Prefs.isProShowTcp(this));
+        styleChoice(btnProShowRd, Prefs.isProShowRd(this));
+        styleChoice(btnProShowJitter, Prefs.isProShowJitter(this));
+        styleChoice(btnProShowLoss, Prefs.isProShowLoss(this));
 
         int burstMb = Prefs.getBurstMb(this);
         for (int i = 0; i < burstSizes.length; i++) {

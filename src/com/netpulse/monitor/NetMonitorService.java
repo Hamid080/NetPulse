@@ -245,7 +245,8 @@ public final class NetMonitorService extends Service {
                 speedIdx = (speedIdx + 1) % 3;
                 if (speedSamples < 3) speedSamples++;
 
-                int wantN = Math.min(speedSamples, Prefs.getNotifSpeedAvgSec(this));
+                int avgSec = Prefs.isProMode(this) ? Prefs.getNotifSpeedAvgSec(this) : 3;
+                int wantN = Math.min(speedSamples, avgSec);
                 long rxSum = 0, txSum = 0;
                 for (int k = 0; k < wantN; k++) {
                     int pos = (speedIdx - 1 - k + 3) % 3;
@@ -426,23 +427,30 @@ public final class NetMonitorService extends Service {
                 new Intent(this, NetMonitorService.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        String speedMode = Prefs.getNotifSpeedMode(this);
+        boolean isPro = Prefs.isProMode(this);
+
         String speedSuffix;
-        if (Prefs.SPEED_OFF.equals(speedMode)) {
-            speedSuffix = "";
-        } else if (Prefs.SPEED_SEPARATE.equals(speedMode)) {
-            speedSuffix = " ↓" + ProbeResult.formatFixedSpeed(currentRxBps)
-                    + " ↑" + ProbeResult.formatFixedSpeed(currentTxBps);
+        if (!isPro) {
+            speedSuffix = Prefs.isNormalShowSpeed(this)
+                    ? (" ↕" + ProbeResult.formatFixedSpeed(currentRxBps + currentTxBps))
+                    : "";
         } else {
-            // Default: Total speed (RX + TX)
-            speedSuffix = " ↕" + ProbeResult.formatFixedSpeed(currentRxBps + currentTxBps);
+            String speedMode = Prefs.getNotifSpeedMode(this);
+            if (Prefs.SPEED_OFF.equals(speedMode)) {
+                speedSuffix = "";
+            } else if (Prefs.SPEED_SEPARATE.equals(speedMode)) {
+                speedSuffix = " ↓" + ProbeResult.formatFixedSpeed(currentRxBps)
+                        + " ↑" + ProbeResult.formatFixedSpeed(currentTxBps);
+            } else {
+                speedSuffix = " ↕" + ProbeResult.formatFixedSpeed(currentRxBps + currentTxBps);
+            }
         }
 
         int phase = LiveState.getWarmupPhase();
         int calcSec = LiveState.getCalcSecondsLeft();
 
         String titleStr;
-        String line2Str;
+        String line2Str = null;
         int accentColor = 0xFF38BDF8;
 
         if (paused) {
@@ -456,7 +464,7 @@ public final class NetMonitorService extends Service {
             titleStr = "⚪ --%" + speedSuffix;
             line2Str = "Calculating...";
         } else {
-            int mAvg = Prefs.getNotifMetricAvgCount(this);
+            int mAvg = isPro ? Prefs.getNotifMetricAvgCount(this) : 2;
             int displayScore = res.notifScore(mAvg);
             int displayTcp = res.notifTcpMs(mAvg);
             int displayRd = res.notifRealMs(mAvg);
@@ -464,22 +472,39 @@ public final class NetMonitorService extends Service {
             String dot = scoreDot(displayScore, res.qualityGrade);
             accentColor = scoreColor(displayScore, res.qualityGrade);
 
-            // Line 1: color dot + fixed-width health % + optional speed (Total / Separate / Off)
+            // Line 1: color dot + fixed-width health % + optional speed
             titleStr = String.format(Locale.US, "%s%3d%%%s", dot, displayScore, speedSuffix);
 
-            // Line 2: compact fixed-width metrics (+ Normalising tag during stage 2)
-            String tcpVal = formatFixedMs(displayTcp);
-            String jitVal = formatFixedJitter(displayJit);
-            String lossVal = String.format(Locale.US, "%3d%%", res.lossPercent);
-
-            String metrics;
-            if (res.realAttempted) {
-                String rdVal = formatFixedMs(displayRd);
-                metrics = "TCP" + tcpVal + " RD" + rdVal + " J" + jitVal + " L" + lossVal;
+            if (!isPro) {
+                // Normal Mode: mellow 1-line notification (only show brief Normalising tag during stage 2)
+                if (phase == LiveState.PHASE_NORMALISING) {
+                    line2Str = "Normalising...";
+                }
             } else {
-                metrics = "TCP" + tcpVal + "  J" + jitVal + "  L" + lossVal;
+                // Pro Mode: build line 2 dynamically from enabled metric toggles
+                StringBuilder sb = new StringBuilder();
+                if (Prefs.isProShowTcp(this)) {
+                    sb.append("TCP").append(formatFixedMs(displayTcp));
+                }
+                if (Prefs.isProShowRd(this) && res.realAttempted) {
+                    if (sb.length() > 0) sb.append(' ');
+                    sb.append("RD").append(formatFixedMs(displayRd));
+                }
+                if (Prefs.isProShowJitter(this)) {
+                    if (sb.length() > 0) sb.append(' ');
+                    sb.append("J").append(formatFixedJitter(displayJit));
+                }
+                if (Prefs.isProShowLoss(this)) {
+                    if (sb.length() > 0) sb.append(' ');
+                    sb.append("L").append(String.format(Locale.US, "%3d%%", res.lossPercent));
+                }
+                String metrics = sb.toString();
+                if (phase == LiveState.PHASE_NORMALISING) {
+                    line2Str = metrics.isEmpty() ? "Normalising..." : ("Normalising • " + metrics);
+                } else if (!metrics.isEmpty()) {
+                    line2Str = metrics;
+                }
             }
-            line2Str = (phase == LiveState.PHASE_NORMALISING) ? ("Normalising • " + metrics) : metrics;
         }
 
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -489,16 +514,23 @@ public final class NetMonitorService extends Service {
         b.setSmallIcon(buildStatusBarIcon(res, phase, calcSec))
                 .setColor(accentColor)
                 .setContentTitle(mono(titleStr))
-                .setContentText(mono(line2Str))
                 .setSortKey("zzzz_netpulse")
                 .setContentIntent(contentPi)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .addAction(new Notification.Action.Builder(null, "Refresh", refreshPi).build())
-                .addAction(new Notification.Action.Builder(null, paused ? "Resume" : "Pause", pausePi).build())
-                .addAction(new Notification.Action.Builder(null, "Exit", exitPi).build());
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+
+        if (line2Str != null && !line2Str.isEmpty()) {
+            b.setContentText(mono(line2Str));
+        }
+
+        // Action buttons only in Pro Mode (Normal Mode stays mellow & buttonless)
+        if (isPro) {
+            b.addAction(new Notification.Action.Builder(null, "Refresh", refreshPi).build())
+                    .addAction(new Notification.Action.Builder(null, paused ? "Resume" : "Pause", pausePi).build())
+                    .addAction(new Notification.Action.Builder(null, "Exit", exitPi).build());
+        }
 
         return b.build();
     }
@@ -535,12 +567,13 @@ public final class NetMonitorService extends Service {
                 top = "INT";
                 sub = res.dnsPoisoned ? "DNS" : "DPI";
             } else {
-                int mAvg = Prefs.getNotifMetricAvgCount(this);
+                boolean isPro = Prefs.isProMode(this);
+                int mAvg = isPro ? Prefs.getNotifMetricAvgCount(this) : 2;
                 int iconTcp = res.notifTcpMs(mAvg);
                 int iconRd = res.notifRealMs(mAvg);
                 int iconScore = res.notifScore(mAvg);
 
-                String mode = Prefs.getIconMode(this);
+                String mode = isPro ? Prefs.getIconMode(this) : Prefs.ICON_SCORE;
                 if (Prefs.ICON_TCP_MS.equals(mode)) {
                     top = iconTcp > 0 ? formatIconMs(iconTcp) : "ERR";
                     sub = "TCP";

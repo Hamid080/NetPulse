@@ -23,6 +23,9 @@ public final class Prefs {
     public static final String SPEED_SEPARATE = "SEPARATE";
     public static final String SPEED_OFF = "OFF";
 
+    public static final String APP_MODE_NORMAL = "NORMAL";
+    public static final String APP_MODE_PRO = "PRO";
+
     private static final String KEY_TARGET = "target";
     private static final String KEY_MODE = "mode";
     private static final String KEY_INTERVAL_SEC = "interval_sec";
@@ -34,6 +37,13 @@ public final class Prefs {
     private static final String KEY_AUTO_START = "auto_start";
     private static final String KEY_RUNNING = "running";
     private static final String KEY_CUSTOM_TARGETS = "custom_targets";
+    private static final String KEY_APP_MODE = "app_mode";
+    private static final String KEY_FIRST_LAUNCH_DONE = "first_launch_done";
+    private static final String KEY_NORMAL_SHOW_SPEED = "normal_show_speed";
+    private static final String KEY_PRO_SHOW_TCP = "pro_show_tcp";
+    private static final String KEY_PRO_SHOW_RD = "pro_show_rd";
+    private static final String KEY_PRO_SHOW_JITTER = "pro_show_jitter";
+    private static final String KEY_PRO_SHOW_LOSS = "pro_show_loss";
 
     private Prefs() {}
 
@@ -116,6 +126,67 @@ public final class Prefs {
 
     public static void setBurstMb(Context ctx, int mb) {
         sp(ctx).edit().putInt(KEY_BURST_MB, mb).apply();
+    }
+
+    public static boolean isFirstLaunchDone(Context ctx) {
+        return sp(ctx).getBoolean(KEY_FIRST_LAUNCH_DONE, false);
+    }
+
+    public static void setFirstLaunchDone(Context ctx, boolean done) {
+        sp(ctx).edit().putBoolean(KEY_FIRST_LAUNCH_DONE, done).apply();
+    }
+
+    public static String getAppMode(Context ctx) {
+        return sp(ctx).getString(KEY_APP_MODE, APP_MODE_PRO);
+    }
+
+    public static boolean isProMode(Context ctx) {
+        return APP_MODE_PRO.equals(getAppMode(ctx));
+    }
+
+    public static void setAppMode(Context ctx, String mode) {
+        String clean = APP_MODE_NORMAL.equals(mode) ? APP_MODE_NORMAL : APP_MODE_PRO;
+        sp(ctx).edit().putString(KEY_APP_MODE, clean).apply();
+    }
+
+    public static boolean isNormalShowSpeed(Context ctx) {
+        return sp(ctx).getBoolean(KEY_NORMAL_SHOW_SPEED, true);
+    }
+
+    public static void setNormalShowSpeed(Context ctx, boolean show) {
+        sp(ctx).edit().putBoolean(KEY_NORMAL_SHOW_SPEED, show).apply();
+    }
+
+    public static boolean isProShowTcp(Context ctx) {
+        return sp(ctx).getBoolean(KEY_PRO_SHOW_TCP, true);
+    }
+
+    public static void setProShowTcp(Context ctx, boolean show) {
+        sp(ctx).edit().putBoolean(KEY_PRO_SHOW_TCP, show).apply();
+    }
+
+    public static boolean isProShowRd(Context ctx) {
+        return sp(ctx).getBoolean(KEY_PRO_SHOW_RD, true);
+    }
+
+    public static void setProShowRd(Context ctx, boolean show) {
+        sp(ctx).edit().putBoolean(KEY_PRO_SHOW_RD, show).apply();
+    }
+
+    public static boolean isProShowJitter(Context ctx) {
+        return sp(ctx).getBoolean(KEY_PRO_SHOW_JITTER, true);
+    }
+
+    public static void setProShowJitter(Context ctx, boolean show) {
+        sp(ctx).edit().putBoolean(KEY_PRO_SHOW_JITTER, show).apply();
+    }
+
+    public static boolean isProShowLoss(Context ctx) {
+        return sp(ctx).getBoolean(KEY_PRO_SHOW_LOSS, true);
+    }
+
+    public static void setProShowLoss(Context ctx, boolean show) {
+        sp(ctx).edit().putBoolean(KEY_PRO_SHOW_LOSS, show).apply();
     }
 
     public static boolean isAutoStart(Context ctx) {
