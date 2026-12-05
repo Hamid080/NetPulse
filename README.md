@@ -23,9 +23,9 @@ Standard ping apps often report `20 ms / Good` even when international HTTPS tra
 
 ---
 
-## Modes: Normal vs Pro
+## Modes: Normal vs Advanced
 
-On first launch, NetPulse asks you to choose **Normal** or **Pro** mode (and you can switch anytime from the top bar):
+On first launch, NetPulse asks you to choose **Normal** or **Advanced** mode (and you can switch anytime from the top bar):
 
 ### Normal Mode
 - **Mellow 1-line notification**: Shows Health `%` (color dot + fixed-width monospace score) and an optional **Total `↕` speed** toggle (`On` / `Off`, independent of quality).
@@ -34,7 +34,7 @@ On first launch, NetPulse asks you to choose **Normal** or **Pro** mode (and you
 - **Auto-Refresh on Network / VPN Change**: Always active — automatically re-runs warmup when switching carrier, Wi-Fi, or VPN.
 - **Screen-Off Probing**: Defaults to `30s` (battery saver), with an `Off (Pause)` toggle.
 
-### Pro Mode
+### Advanced Mode
 - **Full notification metrics**: Fixed-width monospace line 2 with individual toggles for **TCP**, **RD**, **Jitter**, and **Loss** (all on by default), plus **Refresh / Pause / Exit** action buttons.
 - **Custom targets & presets**: Test any IP or domain (`cp.cloudflare.com:443`, `www.gstatic.com:443`, `am.i.mullvad.net:443`, `1.1.1.1:443`, `8.8.8.8:443`, `github.com:443`, or custom hosts).
 - **Measurement Mode**: `TCPing + Real Delay (HTTPS)` or `TCPing Only`.

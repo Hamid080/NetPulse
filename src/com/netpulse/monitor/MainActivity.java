@@ -122,21 +122,91 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     }
 
     private void showFirstLaunchModeDialog() {
-        new AlertDialog.Builder(this)
-                .setTitle("Choose NetPulse Mode")
-                .setMessage("• Normal: Mellow 1-line notification (Health % + optional Total speed), simple controls.\n\n"
-                        + "• Pro: Full metrics in notification (TCP, RD, Jitter, Loss), action buttons, and custom target/probe settings.\n\n"
-                        + "You can switch anytime from the top bar.")
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(22), dp(20), dp(18));
+        container.setBackground(makeRoundedBg(0xFF0F172A, 0xFF334155, dp(20)));
+
+        TextView tvTitle = makeText("Welcome to NetPulse", 20, 0xFFF8FAFC, true);
+        tvTitle.setGravity(Gravity.CENTER);
+        container.addView(tvTitle, lpMatchWrap(0, 0, 0, dp(4)));
+
+        TextView tvSub = makeText("Choose your monitoring style", 13, 0xFF94A3B8, false);
+        tvSub.setGravity(Gravity.CENTER);
+        container.addView(tvSub, lpMatchWrap(0, 0, 0, dp(16)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(container)
                 .setCancelable(false)
-                .setNegativeButton("Normal", (d, w) -> {
-                    Prefs.setFirstLaunchDone(this, true);
-                    setAppMode(Prefs.APP_MODE_NORMAL);
-                })
-                .setPositiveButton("Pro", (d, w) -> {
-                    Prefs.setFirstLaunchDone(this, true);
-                    setAppMode(Prefs.APP_MODE_PRO);
-                })
-                .show();
+                .create();
+
+        LinearLayout normalCard = makeModeOptionCard(
+                "Normal",
+                "SIMPLE",
+                0xFF22C55E,
+                "Clean 1-line notification with Health % and optional speed. Auto-refreshes on network changes with battery-saving defaults.",
+                "Start in Normal Mode  →"
+        );
+        normalCard.setOnClickListener(v -> {
+            Prefs.setFirstLaunchDone(this, true);
+            setAppMode(Prefs.APP_MODE_NORMAL);
+            dialog.dismiss();
+        });
+        container.addView(normalCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        LinearLayout advCard = makeModeOptionCard(
+                "Advanced",
+                "FULL CONTROL",
+                0xFF38BDF8,
+                "Detailed notification metrics (TCP, RD, Jitter, Loss), action buttons, custom targets, probe intervals & averaging.",
+                "Start in Advanced Mode  →"
+        );
+        advCard.setOnClickListener(v -> {
+            Prefs.setFirstLaunchDone(this, true);
+            setAppMode(Prefs.APP_MODE_PRO);
+            dialog.dismiss();
+        });
+        container.addView(advCard, lpMatchWrap(0, 0, 0, dp(14)));
+
+        TextView tvHint = makeText("You can switch between Normal and Advanced anytime from the top bar.", 11.5f, 0xFF64748B, false);
+        tvHint.setGravity(Gravity.CENTER);
+        container.addView(tvHint, lpMatchWrap(0, 0, 0, 0));
+
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+        }
+        dialog.show();
+    }
+
+    private LinearLayout makeModeOptionCard(String title, String badgeText, int accentColor, String desc, String ctaText) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(15), dp(14), dp(15), dp(14));
+        card.setBackground(makeRoundedBg(0xFF131B2E, accentColor, dp(14)));
+        card.setClickable(true);
+        card.setFocusable(true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(header, lpMatchWrap(0, 0, 0, dp(6)));
+
+        header.addView(makeText(title, 16, 0xFFF8FAFC, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView badge = makeText(badgeText, 10, 0xFF0B0F17, true);
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        badge.setBackground(makeRoundedBg(accentColor, 0, dp(10)));
+        header.addView(badge);
+
+        TextView tvDesc = makeText(desc, 12.5f, 0xFFCBD5E1, false);
+        tvDesc.setLineSpacing(dp(2), 1f);
+        card.addView(tvDesc, lpMatchWrap(0, 0, 0, dp(10)));
+
+        TextView tvCta = makeText(ctaText, 12.5f, accentColor, true);
+        card.addView(tvCta);
+
+        return card;
     }
 
     @Override
@@ -234,7 +304,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         });
         topBar.addView(btnExit);
 
-        // 1b. MODE SWITCH BAR (Normal / Pro)
+        // 1b. MODE SWITCH BAR (Normal / Advanced)
         LinearLayout modeBar = new LinearLayout(this);
         modeBar.setOrientation(LinearLayout.HORIZONTAL);
         modeBar.setPadding(dp(3), dp(3), dp(3), dp(3));
@@ -243,7 +313,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         btnAppNormal = makeChoiceButton("Normal");
         btnAppNormal.setOnClickListener(v -> setAppMode(Prefs.APP_MODE_NORMAL));
-        btnAppPro = makeChoiceButton("Pro");
+        btnAppPro = makeChoiceButton("Advanced");
         btnAppPro.setOnClickListener(v -> setAppMode(Prefs.APP_MODE_PRO));
 
         modeBar.addView(btnAppNormal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
