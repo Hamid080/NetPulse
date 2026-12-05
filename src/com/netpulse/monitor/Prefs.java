@@ -29,6 +29,7 @@ public final class Prefs {
     private static final String KEY_ICON_MODE = "icon_mode";
     private static final String KEY_SPEED_MODE = "notif_speed_mode";
     private static final String KEY_SPEED_AVG_SEC = "notif_speed_avg_sec";
+    private static final String KEY_METRIC_AVG_COUNT = "notif_metric_avg_count";
     private static final String KEY_BURST_MB = "burst_mb";
     private static final String KEY_AUTO_START = "auto_start";
     private static final String KEY_RUNNING = "running";
@@ -95,6 +96,17 @@ public final class Prefs {
     public static void setNotifSpeedAvgSec(Context ctx, int sec) {
         int clean = (sec == 1 || sec == 2) ? sec : 3;
         sp(ctx).edit().putInt(KEY_SPEED_AVG_SEC, clean).apply();
+    }
+
+    public static int getNotifMetricAvgCount(Context ctx) {
+        int v = sp(ctx).getInt(KEY_METRIC_AVG_COUNT, 2);
+        if (v == 1 || v == 2 || v == 3) return v;
+        return 2;
+    }
+
+    public static void setNotifMetricAvgCount(Context ctx, int count) {
+        int clean = (count == 1 || count == 3) ? count : 2;
+        sp(ctx).edit().putInt(KEY_METRIC_AVG_COUNT, clean).apply();
     }
 
     public static int getBurstMb(Context ctx) {

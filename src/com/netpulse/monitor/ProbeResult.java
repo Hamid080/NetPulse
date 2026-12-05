@@ -23,7 +23,12 @@ public final class ProbeResult {
     public final int maxTcpMs;
     public final int avgRealMs;
 
-    // 3-probe rolling averages for steady notification display
+    // 2-probe & 3-probe rolling averages for steady notification display
+    public final int avg2TcpMs;
+    public final int avg2RealMs;
+    public final int avg2JitterMs;
+    public final int avg2Score;
+
     public final int avg3TcpMs;
     public final int avg3RealMs;
     public final int avg3JitterMs;
@@ -57,6 +62,10 @@ public final class ProbeResult {
             int minTcpMs,
             int maxTcpMs,
             int avgRealMs,
+            int avg2TcpMs,
+            int avg2RealMs,
+            int avg2JitterMs,
+            int avg2Score,
             int avg3TcpMs,
             int avg3RealMs,
             int avg3JitterMs,
@@ -87,6 +96,10 @@ public final class ProbeResult {
         this.minTcpMs = minTcpMs;
         this.maxTcpMs = maxTcpMs;
         this.avgRealMs = avgRealMs;
+        this.avg2TcpMs = avg2TcpMs;
+        this.avg2RealMs = avg2RealMs;
+        this.avg2JitterMs = avg2JitterMs;
+        this.avg2Score = avg2Score;
         this.avg3TcpMs = avg3TcpMs;
         this.avg3RealMs = avg3RealMs;
         this.avg3JitterMs = avg3JitterMs;
@@ -108,12 +121,37 @@ public final class ProbeResult {
                 realAttempted, realSuccess, realDelayMs, dnsMs, httpStatus,
                 jitterMs, tcpJitterMs, lossPercent,
                 avgTcpMs, minTcpMs, maxTcpMs, avgRealMs,
+                avg2TcpMs, avg2RealMs, avg2JitterMs, avg2Score,
                 avg3TcpMs, avg3RealMs, avg3JitterMs, avg3Score,
                 rxBps, txBps,
                 qualityScore, qualityGrade, netStatus,
                 transport != null ? transport : transportLabel,
                 errorDetail, timestampMs
         );
+    }
+
+    public int notifTcpMs(int avgCount) {
+        if (avgCount == 1) return tcpSuccess ? tcpMs : -1;
+        if (avgCount == 2) return avg2TcpMs;
+        return avg3TcpMs;
+    }
+
+    public int notifRealMs(int avgCount) {
+        if (avgCount == 1) return realSuccess ? realDelayMs : -1;
+        if (avgCount == 2) return avg2RealMs;
+        return avg3RealMs;
+    }
+
+    public int notifJitterMs(int avgCount) {
+        if (avgCount == 1) return jitterMs;
+        if (avgCount == 2) return avg2JitterMs;
+        return avg3JitterMs;
+    }
+
+    public int notifScore(int avgCount) {
+        if (avgCount == 1) return qualityScore;
+        if (avgCount == 2) return avg2Score;
+        return avg3Score;
     }
 
     public static String formatSpeed(long bytesPerSec) {

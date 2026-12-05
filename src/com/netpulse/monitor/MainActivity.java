@@ -80,6 +80,9 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnSpeedAvg1;
     private Button btnSpeedAvg2;
     private Button btnSpeedAvg3;
+    private Button btnMetricAvg1;
+    private Button btnMetricAvg2;
+    private Button btnMetricAvg3;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -220,7 +223,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         tvTcpVal = makeText("-- ms", 20, 0xFF38BDF8, true);
         tvTcpSub = makeText("avg --", 11, 0xFF64748B, false);
-        row1.addView(makeMetricBox("TCPing (SYN-ACK)", tvTcpVal, tvTcpSub),
+        row1.addView(makeMetricBox("TCPing", tvTcpVal, tvTcpSub),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         row1.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
@@ -438,7 +441,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         cfgCard.addView(makeText("Notification Speed Normalization", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout spdAvgRow = new LinearLayout(this);
         spdAvgRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(spdAvgRow, lpMatchWrap(0, 0, 0, 0));
+        cfgCard.addView(spdAvgRow, lpMatchWrap(0, 0, 0, dp(10)));
 
         btnSpeedAvg1 = makeChoiceButton("Instant");
         btnSpeedAvg1.setOnClickListener(v -> setNotifSpeedAvg(1));
@@ -452,6 +455,25 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         spdAvgRow.addView(btnSpeedAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         spdAvgRow.addView(btnSpeedAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // Notification Metrics Normalization (Instant / 2-probe avg default / 3-probe avg)
+        cfgCard.addView(makeText("Notification Metrics Normalization", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout metAvgRow = new LinearLayout(this);
+        metAvgRow.setOrientation(LinearLayout.HORIZONTAL);
+        cfgCard.addView(metAvgRow, lpMatchWrap(0, 0, 0, 0));
+
+        btnMetricAvg1 = makeChoiceButton("Instant");
+        btnMetricAvg1.setOnClickListener(v -> setNotifMetricAvg(1));
+        btnMetricAvg2 = makeChoiceButton("2-probe avg");
+        btnMetricAvg2.setOnClickListener(v -> setNotifMetricAvg(2));
+        btnMetricAvg3 = makeChoiceButton("3-probe avg");
+        btnMetricAvg3.setOnClickListener(v -> setNotifMetricAvg(3));
+
+        metAvgRow.addView(btnMetricAvg1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        metAvgRow.addView(btnMetricAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        metAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        metAvgRow.addView(btnMetricAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
 
         refreshConfigButtons();
 
@@ -552,6 +574,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         }
     }
 
+    private void setNotifMetricAvg(int count) {
+        Prefs.setNotifMetricAvgCount(this, count);
+        refreshConfigButtons();
+        if (LiveState.isRunning()) {
+            NetMonitorService.sendAction(this, NetMonitorService.ACTION_UPDATE_ICON);
+        }
+    }
+
     private void refreshConfigButtons() {
         String mode = Prefs.getMode(this);
         styleChoice(btnModeFull, Prefs.MODE_FULL_HTTPS.equals(mode));
@@ -576,6 +606,11 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         styleChoice(btnSpeedAvg1, avgSec == 1);
         styleChoice(btnSpeedAvg2, avgSec == 2);
         styleChoice(btnSpeedAvg3, avgSec == 3);
+
+        int metAvg = Prefs.getNotifMetricAvgCount(this);
+        styleChoice(btnMetricAvg1, metAvg == 1);
+        styleChoice(btnMetricAvg2, metAvg == 2);
+        styleChoice(btnMetricAvg3, metAvg == 3);
 
         int burstMb = Prefs.getBurstMb(this);
         for (int i = 0; i < burstSizes.length; i++) {

@@ -334,6 +334,9 @@ public final class NetworkProber {
         int minTcpMs;
         int maxTcpMs;
         int avgRealMs;
+        int avg2TcpMs;
+        int avg2RealMs;
+        int avg2JitterMs;
         int avg3TcpMs;
         int avg3RealMs;
         int avg3JitterMs;
@@ -357,7 +360,10 @@ public final class NetworkProber {
             int prevReal = -1, realDiffSum = 0, realDiffCount = 0;
 
             int idx = 0;
+            int startLast2 = Math.max(0, total - 2);
             int startLast3 = Math.max(0, total - 3);
+            int tcp2Count = 0, tcp2Sum = 0;
+            int real2Count = 0, real2Sum = 0;
             int tcp3Count = 0, tcp3Sum = 0;
             int real3Count = 0, real3Sum = 0;
 
@@ -373,6 +379,10 @@ public final class NetworkProber {
                         tcpDiffCount++;
                     }
                     prevTcp = s.tcpMs;
+                    if (idx >= startLast2) {
+                        tcp2Count++;
+                        tcp2Sum += s.tcpMs;
+                    }
                     if (idx >= startLast3) {
                         tcp3Count++;
                         tcp3Sum += s.tcpMs;
@@ -386,6 +396,10 @@ public final class NetworkProber {
                         realDiffCount++;
                     }
                     prevReal = s.realMs;
+                    if (idx >= startLast2) {
+                        real2Count++;
+                        real2Sum += s.realMs;
+                    }
                     if (idx >= startLast3) {
                         real3Count++;
                         real3Sum += s.realMs;
@@ -399,6 +413,8 @@ public final class NetworkProber {
             minTcpMs = tcpCount == 0 ? -1 : tMin;
             maxTcpMs = tcpCount == 0 ? -1 : tMax;
             avgRealMs = realCount == 0 ? -1 : Math.round((float) realSum / realCount);
+            avg2TcpMs = tcp2Count == 0 ? -1 : Math.round((float) tcp2Sum / tcp2Count);
+            avg2RealMs = real2Count == 0 ? -1 : Math.round((float) real2Sum / real2Count);
             avg3TcpMs = tcp3Count == 0 ? -1 : Math.round((float) tcp3Sum / tcp3Count);
             avg3RealMs = real3Count == 0 ? -1 : Math.round((float) real3Sum / real3Count);
             tcpJitterMs = tcpDiffCount == 0 ? 0 : Math.round((float) tcpDiffSum / tcpDiffCount);
@@ -407,9 +423,8 @@ public final class NetworkProber {
 
             recentJitters.addLast(jitterMs);
             while (recentJitters.size() > 3) recentJitters.removeFirst();
-            int jSum = 0;
-            for (int j : recentJitters) jSum += j;
-            avg3JitterMs = recentJitters.isEmpty() ? jitterMs : Math.round((float) jSum / recentJitters.size());
+            avg2JitterMs = tailAverage(recentJitters, 2, jitterMs);
+            avg3JitterMs = tailAverage(recentJitters, 3, jitterMs);
         }
 
         // Compute Log-Logistic (Log-Sigmoid) Quality Score (0..99) and Internet Status
@@ -484,17 +499,18 @@ public final class NetworkProber {
             }
         }
 
+        int avg2Score;
         int avg3Score;
         synchronized (this) {
             if ("No Network".equals(transport)) {
                 recentScores.clear();
+                avg2Score = 0;
                 avg3Score = 0;
             } else {
                 recentScores.addLast(score);
                 while (recentScores.size() > 3) recentScores.removeFirst();
-                int sSum = 0;
-                for (int sc : recentScores) sSum += sc;
-                avg3Score = recentScores.isEmpty() ? score : Math.round((float) sSum / recentScores.size());
+                avg2Score = tailAverage(recentScores, 2, score);
+                avg3Score = tailAverage(recentScores, 3, score);
             }
         }
 
@@ -516,6 +532,10 @@ public final class NetworkProber {
                 minTcpMs,
                 maxTcpMs,
                 avgRealMs,
+                avg2TcpMs,
+                avg2RealMs,
+                avg2JitterMs,
+                avg2Score,
                 avg3TcpMs,
                 avg3RealMs,
                 avg3JitterMs,
@@ -578,7 +598,7 @@ public final class NetworkProber {
 
     public static String runQuickDownloadTest(int sizeMb) {
         int mbClamped = Math.max(1, Math.min(100, sizeMb));
-        long targetBytes = mbClamped * 1_000_000L;
+        long targetBytes = mbClamped * 1024L * 1024L;
         int readTimeoutMs = Math.max(15000, mbClamped * 1500);
         long maxDurationNs = Math.max(20L, mbClamped * 3L) * 1_000_000_000L;
 
@@ -612,9 +632,9 @@ public final class NetworkProber {
 
                 if (total > 0) {
                     double sec = Math.max(0.05, (t1 - (firstByteAt > 0 ? firstByteAt : t0)) / 1_000_000_000.0);
-                    double mbps = (total * 8.0) / (sec * 1_000_000.0);
                     double mb = total / (1024.0 * 1024.0);
-                    return String.format(java.util.Locale.US, "Download: %.2f Mbps (%.2f MB in %.1fs)", mbps, mb, sec);
+                    double mbPerSec = mb / sec;
+                    return String.format(java.util.Locale.US, "Download: %.2f MB/s (%.2f MB in %.1fs)", mbPerSec, mb, sec);
                 }
             } catch (Exception ignored) {
             } finally {
@@ -626,7 +646,7 @@ public final class NetworkProber {
 
     public static String runQuickUploadTest(int sizeMb) {
         int mbClamped = Math.max(1, Math.min(100, sizeMb));
-        long targetBytes = mbClamped * 1_000_000L;
+        long targetBytes = mbClamped * 1024L * 1024L;
         int timeoutMs = Math.max(15000, mbClamped * 2500);
         HttpURLConnection conn = null;
         try {
@@ -657,9 +677,9 @@ public final class NetworkProber {
             long t1 = System.nanoTime();
             if (code >= 200 && code < 400) {
                 double sec = Math.max(0.05, (t1 - t0) / 1_000_000_000.0);
-                double mbps = (targetBytes * 8.0) / (sec * 1_000_000.0);
                 double mb = targetBytes / (1024.0 * 1024.0);
-                return String.format(java.util.Locale.US, "Upload: %.2f Mbps (%.2f MB in %.1fs)", mbps, mb, sec);
+                double mbPerSec = mb / sec;
+                return String.format(java.util.Locale.US, "Upload: %.2f MB/s (%.2f MB in %.1fs)", mbPerSec, mb, sec);
             }
             return "Upload burst HTTP " + code;
         } catch (Exception e) {
@@ -667,6 +687,21 @@ public final class NetworkProber {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static int tailAverage(Deque<Integer> q, int n, int fallback) {
+        if (q.isEmpty()) return fallback;
+        int size = q.size();
+        int skip = Math.max(0, size - n);
+        int sum = 0, count = 0, idx = 0;
+        for (int v : q) {
+            if (idx >= skip) {
+                sum += v;
+                count++;
+            }
+            idx++;
+        }
+        return count == 0 ? fallback : Math.round((float) sum / count);
     }
 
     private static int parseHttpStatus(String line) {

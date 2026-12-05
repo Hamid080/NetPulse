@@ -456,7 +456,11 @@ public final class NetMonitorService extends Service {
             titleStr = "⚪ --%" + speedSuffix;
             line2Str = "Calculating...";
         } else {
-            int displayScore = res.avg3Score;
+            int mAvg = Prefs.getNotifMetricAvgCount(this);
+            int displayScore = res.notifScore(mAvg);
+            int displayTcp = res.notifTcpMs(mAvg);
+            int displayRd = res.notifRealMs(mAvg);
+            int displayJit = res.notifJitterMs(mAvg);
             String dot = scoreDot(displayScore, res.qualityGrade);
             accentColor = scoreColor(displayScore, res.qualityGrade);
 
@@ -464,13 +468,13 @@ public final class NetMonitorService extends Service {
             titleStr = String.format(Locale.US, "%s%3d%%%s", dot, displayScore, speedSuffix);
 
             // Line 2: compact fixed-width metrics (+ Normalising tag during stage 2)
-            String tcpVal = formatFixedMs(res.avg3TcpMs);
-            String jitVal = formatFixedJitter(res.avg3JitterMs);
+            String tcpVal = formatFixedMs(displayTcp);
+            String jitVal = formatFixedJitter(displayJit);
             String lossVal = String.format(Locale.US, "%3d%%", res.lossPercent);
 
             String metrics;
             if (res.realAttempted) {
-                String rdVal = formatFixedMs(res.avg3RealMs);
+                String rdVal = formatFixedMs(displayRd);
                 metrics = "TCP" + tcpVal + " RD" + rdVal + " J" + jitVal + " L" + lossVal;
             } else {
                 metrics = "TCP" + tcpVal + "  J" + jitVal + "  L" + lossVal;
@@ -531,16 +535,21 @@ public final class NetMonitorService extends Service {
                 top = "INT";
                 sub = res.dnsPoisoned ? "DNS" : "DPI";
             } else {
+                int mAvg = Prefs.getNotifMetricAvgCount(this);
+                int iconTcp = res.notifTcpMs(mAvg);
+                int iconRd = res.notifRealMs(mAvg);
+                int iconScore = res.notifScore(mAvg);
+
                 String mode = Prefs.getIconMode(this);
                 if (Prefs.ICON_TCP_MS.equals(mode)) {
-                    top = res.avg3TcpMs > 0 ? formatIconMs(res.avg3TcpMs) : "ERR";
+                    top = iconTcp > 0 ? formatIconMs(iconTcp) : "ERR";
                     sub = "TCP";
                 } else if (Prefs.ICON_REAL_MS.equals(mode)) {
-                    if (res.realAttempted && res.avg3RealMs > 0) {
-                        top = formatIconMs(res.avg3RealMs);
+                    if (res.realAttempted && iconRd > 0) {
+                        top = formatIconMs(iconRd);
                         sub = "RD";
-                    } else if (res.avg3TcpMs > 0) {
-                        top = formatIconMs(res.avg3TcpMs);
+                    } else if (iconTcp > 0) {
+                        top = formatIconMs(iconTcp);
                         sub = "TCP";
                     } else {
                         top = "ERR";
@@ -548,7 +557,7 @@ public final class NetMonitorService extends Service {
                     }
                 } else {
                     // Default: Health % (ICON_SCORE)
-                    top = String.valueOf(res.avg3Score);
+                    top = String.valueOf(iconScore);
                     sub = phase == LiveState.PHASE_NORMALISING ? "~%" : "%";
                 }
             }
