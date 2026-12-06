@@ -2,7 +2,8 @@
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
-ANDROID_JAR="/data/data/com.termux/files/home/lmp-app/android.jar"
+ANDROID_JAR="$APP_DIR/../lmp-app/android.jar"
+[ -f "$ANDROID_JAR" ] || ANDROID_JAR="/data/data/com.termux/files/home/lmp-app/android.jar"
 BUILD_DIR="$APP_DIR/build"
 GEN_DIR="$BUILD_DIR/gen"
 CLASSES_DIR="$BUILD_DIR/classes"

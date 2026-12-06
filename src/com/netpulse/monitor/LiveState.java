@@ -19,6 +19,8 @@ public final class LiveState {
     private static volatile ProbeResult latest = null;
     private static volatile boolean running = false;
     private static volatile boolean paused = false;
+    private static volatile boolean noNetwork = false;
+    private static volatile boolean pendingSessionBreak = false;
     private static volatile int warmupPhase = PHASE_IDLE;
     private static volatile int calcSecondsLeft = 0;
     private static final List<ProbeResult> history = new ArrayList<>();
@@ -27,8 +29,16 @@ public final class LiveState {
     private LiveState() {}
 
     public static synchronized void pushProbe(ProbeResult result) {
-        latest = result;
-        history.add(result);
+        ProbeResult toStore = result;
+        if (pendingSessionBreak) {
+            if (!history.isEmpty()) {
+                toStore = result.withSessionBreak(true);
+            }
+            pendingSessionBreak = false;
+        }
+        noNetwork = false;
+        latest = toStore;
+        history.add(toStore);
         while (history.size() > MAX_HISTORY) {
             history.remove(0);
         }
@@ -47,7 +57,37 @@ public final class LiveState {
     public static synchronized void resetAll() {
         latest = null;
         history.clear();
+        pendingSessionBreak = false;
         notifyAllListeners();
+    }
+
+    /** Resets live metrics for a fresh warmup while preserving chart history with a vertical dashed divider. */
+    public static synchronized void resetMetricsKeepChart() {
+        latest = null;
+        if (!history.isEmpty()) {
+            pendingSessionBreak = true;
+        }
+        notifyAllListeners();
+    }
+
+    public static synchronized void setNoNetwork(boolean offline) {
+        noNetwork = offline;
+        if (offline) {
+            warmupPhase = PHASE_IDLE;
+            calcSecondsLeft = 0;
+            if (latest != null) {
+                latest = latest.withSpeeds(0L, 0L, "No Network");
+            }
+        }
+        notifyAllListeners();
+    }
+
+    public static boolean isNoNetwork() {
+        return noNetwork;
+    }
+
+    public static boolean hasUiListeners() {
+        return !listeners.isEmpty();
     }
 
     public static synchronized void clearHistory() {

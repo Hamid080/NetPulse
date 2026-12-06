@@ -78,7 +78,7 @@ public final class Prefs {
     }
 
     public static int getIntervalSec(Context ctx) {
-        int val = sp(ctx).getInt(KEY_INTERVAL_SEC, 5);
+        int val = sp(ctx).getInt(KEY_INTERVAL_SEC, 10);
         if (val < 1) return 2;
         if (val > 60) return 60;
         return val;
@@ -235,7 +235,7 @@ public final class Prefs {
         sp(ctx).edit()
                 .putString(KEY_TARGET, "cp.cloudflare.com:443")
                 .putString(KEY_MODE, MODE_FULL_HTTPS)
-                .putInt(KEY_INTERVAL_SEC, 5)
+                .putInt(KEY_INTERVAL_SEC, 10)
                 .putString(KEY_ICON_MODE, ICON_SCORE)
                 .putString(KEY_SPEED_MODE, SPEED_TOTAL)
                 .putInt(KEY_SPEED_AVG_SEC, 3)

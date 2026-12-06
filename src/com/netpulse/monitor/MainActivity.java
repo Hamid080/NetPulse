@@ -11,6 +11,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
@@ -106,6 +108,22 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnProScreen60s;
     private Button btnProScreenOff;
 
+    // Session recorder & saved logs views (Advanced Mode)
+    private LinearLayout sessionCard;
+    private TextView tvRecStatus;
+    private Button btnRecordToggle;
+    private LinearLayout savedLogsContainer;
+    private final Handler recHandler = new Handler(Looper.getMainLooper());
+    private final Runnable recTicker = new Runnable() {
+        @Override
+        public void run() {
+            updateRecorderUi();
+            if (SessionRecorder.isRecording()) {
+                recHandler.postDelayed(this, 1000L);
+            }
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -180,6 +198,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         dialog.show();
     }
 
+
     private LinearLayout makeModeOptionCard(String title, String badgeText, int accentColor, String desc, String ctaText) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -215,6 +234,12 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     protected void onStart() {
         super.onStart();
         LiveState.addListener(this);
+        updateRecorderUi();
+        rebuildSavedLogs();
+        if (SessionRecorder.isRecording()) {
+            recHandler.removeCallbacks(recTicker);
+            recHandler.post(recTicker);
+        }
     }
 
     @Override
@@ -227,6 +252,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     @Override
     protected void onStop() {
+        recHandler.removeCallbacks(recTicker);
         LiveState.removeListener(this);
         super.onStop();
     }
@@ -760,7 +786,31 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         btnResetPro.setOnClickListener(v -> confirmResetDefaults());
         cfgCard.addView(btnResetPro, lpMatchWrap(0, 0, 0, 0));
 
+        // 5c. SESSION RECORDER & SAVED LOGS CARD (Advanced Mode)
+        sessionCard = makeCard();
+        root.addView(sessionCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        LinearLayout recHead = new LinearLayout(this);
+        recHead.setOrientation(LinearLayout.HORIZONTAL);
+        recHead.setGravity(Gravity.CENTER_VERTICAL);
+        sessionCard.addView(recHead, lpMatchWrap(0, 0, 0, dp(8)));
+
+        recHead.addView(makeText("Session Recorder & Logs", 13, 0xFFE2E8F0, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvRecStatus = makeText("Idle", 11.5f, 0xFF94A3B8, true);
+        recHead.addView(tvRecStatus);
+
+        btnRecordToggle = makePillButton("● Start Recording", 0xFF0284C7, 0xFFFFFFFF);
+        btnRecordToggle.setOnClickListener(v -> toggleSessionRecording());
+        sessionCard.addView(btnRecordToggle, lpMatchWrap(0, 0, 0, dp(10)));
+
+        savedLogsContainer = new LinearLayout(this);
+        savedLogsContainer.setOrientation(LinearLayout.VERTICAL);
+        sessionCard.addView(savedLogsContainer, lpMatchWrap(0, 0, 0, 0));
+
         refreshConfigButtons();
+        updateRecorderUi();
+        rebuildSavedLogs();
 
         // 6. BACKGROUND & AUTOSTART CARD (at the end)
         LinearLayout bgCard = makeCard();
@@ -919,6 +969,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         dialog.show();
     }
 
+
     private void applyTarget(String raw) {
         String clean = raw == null ? "" : raw.trim();
         if (clean.isEmpty()) {
@@ -1054,6 +1105,184 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         dialog.show();
     }
 
+    private void toggleSessionRecording() {
+        if (!SessionRecorder.isRecording()) {
+            SessionRecorder.startRecording(Prefs.getTarget(this));
+            updateRecorderUi();
+            recHandler.removeCallbacks(recTicker);
+            recHandler.post(recTicker);
+            Toast.makeText(this, "Recording started", Toast.LENGTH_SHORT).show();
+        } else {
+            recHandler.removeCallbacks(recTicker);
+            SessionRecorder.SessionLog log = SessionRecorder.stopRecording(this);
+            updateRecorderUi();
+            rebuildSavedLogs();
+            if (log != null) {
+                showSessionSummaryDialog(log);
+            }
+        }
+    }
+
+    private void updateRecorderUi() {
+        if (btnRecordToggle == null || tvRecStatus == null) return;
+        if (SessionRecorder.isRecording()) {
+            long sec = Math.max(0L, (System.currentTimeMillis() - SessionRecorder.getStartTimeMs()) / 1000L);
+            tvRecStatus.setText("● REC " + SessionRecorder.formatDuration(sec)
+                    + " (" + SessionRecorder.getActiveSampleCount() + ")");
+            tvRecStatus.setTextColor(0xFFF87171);
+            btnRecordToggle.setText("■ Stop & Save Log");
+            btnRecordToggle.setBackground(makeRoundedBg(0xFFDC2626, 0xFFF87171, dp(20)));
+        } else {
+            tvRecStatus.setText("Idle");
+            tvRecStatus.setTextColor(0xFF94A3B8);
+            btnRecordToggle.setText("● Start Recording");
+            btnRecordToggle.setBackground(makeRoundedBg(0xFF0284C7, 0xFF38BDF8, dp(20)));
+        }
+    }
+
+    private void rebuildSavedLogs() {
+        if (savedLogsContainer == null) return;
+        savedLogsContainer.removeAllViews();
+        List<SessionRecorder.SessionLog> logs = SessionRecorder.loadLogs(this);
+        if (logs.isEmpty()) {
+            TextView empty = makeText("No saved recordings yet. Tap Start Recording to log an interval.", 11.5f, 0xFF64748B, false);
+            savedLogsContainer.addView(empty);
+            return;
+        }
+        for (SessionRecorder.SessionLog log : logs) {
+            savedLogsContainer.addView(makeSavedLogItem(log), lpMatchWrap(0, 0, 0, dp(8)));
+        }
+    }
+
+    private LinearLayout makeSavedLogItem(final SessionRecorder.SessionLog log) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setPadding(dp(11), dp(9), dp(11), dp(9));
+        item.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(10)));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        item.addView(top, lpMatchWrap(0, 0, 0, dp(3)));
+
+        top.addView(makeText(SessionRecorder.formatLocalDateTime(log.startTimeMs), 12, 0xFFE2E8F0, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView durBadge = makeText(SessionRecorder.formatDuration(log.durationSec), 11, 0xFF0B0F17, true);
+        durBadge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        durBadge.setBackground(makeRoundedBg(0xFF38BDF8, 0, dp(8)));
+        top.addView(durBadge);
+
+        item.addView(makeText(log.timezoneLabel + " • " + log.sampleCount + " samples", 10.5f, 0xFF64748B, false),
+                lpMatchWrap(0, 0, 0, dp(5)));
+
+        String metrics = "Score " + log.avgScore + "%  •  RD "
+                + (log.avgRealMs > 0 ? (log.avgRealMs + "ms") : "--")
+                + "  •  TCP " + (log.avgTcpMs > 0 ? (log.avgTcpMs + "ms") : "--")
+                + "  •  Jit " + log.avgJitterMs + "ms  •  Loss " + log.avgLossPct + "%";
+        item.addView(makeText(metrics, 11.5f, 0xFFCBD5E1, true), lpMatchWrap(0, 0, 0, dp(7)));
+
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        item.addView(actRow, lpMatchWrap(0, 0, 0, 0));
+
+        Button btnExport = makePillButton("Export .md", 0xFF1E293B, 0xFF4ADE80);
+        btnExport.setPadding(dp(10), dp(6), dp(10), dp(6));
+        btnExport.setOnClickListener(v -> exportLogToDownloads(log));
+        actRow.addView(btnExport, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        actRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+
+        Button btnDelete = makePillButton("Delete", 0xFF1E293B, 0xFFF87171);
+        btnDelete.setPadding(dp(10), dp(6), dp(10), dp(6));
+        btnDelete.setOnClickListener(v -> {
+            SessionRecorder.deleteLog(this, log.id);
+            rebuildSavedLogs();
+            Toast.makeText(this, "Log deleted", Toast.LENGTH_SHORT).show();
+        });
+        actRow.addView(btnDelete, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
+
+        return item;
+    }
+
+    private void exportLogToDownloads(SessionRecorder.SessionLog log) {
+        diagExec.execute(() -> {
+            try {
+                String savedPath = SessionRecorder.exportMarkdownToDownloads(this, log);
+                runOnUiThread(() -> Toast.makeText(this, "Saved: " + savedPath, Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                String err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                runOnUiThread(() -> Toast.makeText(this, "Export failed: " + err, Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private void showSessionSummaryDialog(SessionRecorder.SessionLog log) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
+        box.setBackground(makeRoundedBg(0xFF0F172A, 0xFF38BDF8, dp(18)));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        box.addView(head, lpMatchWrap(0, 0, 0, dp(6)));
+
+        head.addView(makeText("Recording Summary", 17, 0xFFF8FAFC, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView durBadge = makeText(SessionRecorder.formatDuration(log.durationSec), 11.5f, 0xFF0B0F17, true);
+        durBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        durBadge.setBackground(makeRoundedBg(0xFF38BDF8, 0, dp(8)));
+        head.addView(durBadge);
+
+        box.addView(makeText(SessionRecorder.formatLocalDateTime(log.startTimeMs) + " → "
+                + SessionRecorder.formatLocalTime(log.endTimeMs), 12, 0xFFCBD5E1, false), lpMatchWrap(0, 0, 0, dp(2)));
+        box.addView(makeText(log.timezoneLabel + " • " + log.sampleCount + " samples", 11, 0xFF64748B, false),
+                lpMatchWrap(0, 0, 0, dp(12)));
+
+        TextView tvAvgScore = makeText("Avg Score: " + log.avgScore + "%", 22, 0xFF4ADE80, true);
+        box.addView(tvAvgScore, lpMatchWrap(0, 0, 0, dp(8)));
+
+        String detail = "Avg Real Delay:  " + (log.avgRealMs > 0 ? (log.avgRealMs + " ms") : "--")
+                + "\nAvg TCPing:      " + (log.avgTcpMs > 0 ? (log.avgTcpMs + " ms") : "--")
+                + "\nAvg Jitter:      " + log.avgJitterMs + " ms"
+                + "\nAvg Probe Loss:  " + log.avgLossPct + "%";
+        TextView tvDet = makeText(detail, 12.5f, 0xFFE2E8F0, false);
+        tvDet.setTypeface(Typeface.MONOSPACE);
+        tvDet.setLineSpacing(dp(3), 1f);
+        tvDet.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tvDet.setBackground(makeRoundedBg(0xFF131B2E, 0xFF1E293B, dp(10)));
+        box.addView(tvDet, lpMatchWrap(0, 0, 0, dp(14)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setCancelable(true)
+                .create();
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(btnRow, lpMatchWrap(0, 0, 0, 0));
+
+        Button btnClose = makePillButton("Close", 0xFF1E293B, 0xFFCBD5E1);
+        btnClose.setOnClickListener(v -> dialog.dismiss());
+        btnRow.addView(btnClose, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+
+        Button btnExp = makePillButton("Export .md", 0xFF0284C7, 0xFFFFFFFF);
+        btnExp.setOnClickListener(v -> {
+            exportLogToDownloads(log);
+            dialog.dismiss();
+        });
+        btnRow.addView(btnExp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+        }
+        dialog.show();
+    }
+
     private void onNotifPrefChanged() {
         refreshConfigButtons();
         if (LiveState.isRunning()) {
@@ -1067,6 +1296,9 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         styleChoice(btnAppPro, isPro);
         normalSettingsCard.setVisibility(isPro ? View.GONE : View.VISIBLE);
         proSettingsCard.setVisibility(isPro ? View.VISIBLE : View.GONE);
+        if (sessionCard != null) {
+            sessionCard.setVisibility(isPro ? View.VISIBLE : View.GONE);
+        }
 
         if (isPro) {
             toolsBody.setVisibility(View.VISIBLE);
@@ -1237,7 +1469,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             }
 
             if (paused) {
-                sparklineView.setSamples(Collections.emptyList());
+                sparklineView.setSamples(history);
                 tvTransport.setText(NetworkProber.detectTransport(this) + " • PAUSED");
                 tvScore.setText("⏸");
                 tvScore.setTextColor(0xFF94A3B8);
@@ -1259,11 +1491,35 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 return;
             }
 
+            if (LiveState.isNoNetwork()) {
+                sparklineView.setSamples(history);
+                tvLiveSpeed.setText("↓ 0\n↑ 0");
+                tvTransport.setText("No Network • STANDBY");
+                tvScore.setText("OFF");
+                tvScore.setTextColor(0xFF64748B);
+                tvGrade.setText("NO INTERNET");
+                tvGrade.setTextColor(0xFF94A3B8);
+                tvNetStatus.setVisibility(View.VISIBLE);
+                tvNetStatus.setText("Waiting for Wi-Fi or mobile data…");
+                tvNetStatus.setTextColor(0xFF64748B);
+                tvTcpVal.setText("-- ms");
+                tvTcpVal.setTextColor(0xFF64748B);
+                tvTcpSub.setText("standby (0 battery)");
+                tvRealVal.setText("-- ms");
+                tvRealVal.setTextColor(0xFF64748B);
+                tvRealSub.setText("standby (0 battery)");
+                tvJitterVal.setText("-- ms");
+                tvLossVal.setText("-- %");
+                tvLossVal.setTextColor(0xFF64748B);
+                tvTargetInfo.setText("Target: " + Prefs.getTarget(this));
+                return;
+            }
+
             int phase = LiveState.getWarmupPhase();
             int calcSec = LiveState.getCalcSecondsLeft();
 
             if (phase == LiveState.PHASE_CALCULATING) {
-                sparklineView.setSamples(Collections.emptyList());
+                sparklineView.setSamples(history);
                 tvTransport.setText(NetworkProber.detectTransport(this) + " • CALCULATING");
                 tvScore.setText(Math.max(1, calcSec) + "s");
                 tvScore.setTextColor(0xFF38BDF8);

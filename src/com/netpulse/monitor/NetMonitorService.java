@@ -64,6 +64,7 @@ public final class NetMonitorService extends Service {
     private volatile boolean screenOn = true;
     private volatile boolean screenOffPaused = false;
     private volatile boolean needsRefreshOnScreenOn = false;
+    private volatile boolean noNetworkStandby = false;
 
     private ConnectivityManager.NetworkCallback netCallback;
     private BroadcastReceiver screenReceiver;
@@ -73,6 +74,7 @@ public final class NetMonitorService extends Service {
     private String lastIconKey = "";
     private Icon cachedIcon = null;
     private String lastNotifSig = "";
+    private String pendingNotifSig = "";
     private long lastNotifyMs = 0L;
 
     private long lastRxBytes = -1;
@@ -300,6 +302,39 @@ public final class NetMonitorService extends Service {
         }
     }
 
+    private boolean hasActiveInternetNetwork() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            if (caps == null) return false;
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false;
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private synchronized void enterNoNetworkStandby() {
+        noNetworkStandby = true;
+        cancelProbeSchedule();
+        stopSpeedLoop();
+        steadyProbeInFlight.set(false);
+        if (netRefreshTask != null) {
+            netRefreshTask.cancel(false);
+            netRefreshTask = null;
+        }
+        currentRxBps = 0L;
+        currentTxBps = 0L;
+        LiveState.setNoNetwork(true);
+        updateNotification(LiveState.getLatest(), true);
+    }
+
     private String buildNetSignature(Network net) {
         String netId = net != null ? net.toString() : "none";
         String transport = NetworkProber.detectTransport(this);
@@ -307,9 +342,13 @@ public final class NetMonitorService extends Service {
     }
 
     private synchronized void onNetworkChanged(Network net) {
-        String sig = buildNetSignature(net);
+        boolean online = hasActiveInternetNetwork();
+        String sig = buildNetSignature(net) + "|" + online;
         if (lastNetSignature == null) {
             lastNetSignature = sig;
+            if (!online && !paused && LiveState.isRunning()) {
+                enterNoNetworkStandby();
+            }
             return;
         }
         if (sig.equals(lastNetSignature)) {
@@ -318,7 +357,20 @@ public final class NetMonitorService extends Service {
         lastNetSignature = sig;
 
         if (paused || !LiveState.isRunning()) return;
-        if (!Prefs.isEffectiveAutoRefreshNetwork(this)) return;
+
+        // Zero-power offline standby when no internet (data/Wi-Fi off or non-VoLTE voice call)
+        if (!online) {
+            enterNoNetworkStandby();
+            return;
+        }
+
+        boolean wakingFromOffline = noNetworkStandby;
+        if (wakingFromOffline) {
+            noNetworkStandby = false;
+            LiveState.setNoNetwork(false);
+        }
+
+        if (!wakingFromOffline && !Prefs.isEffectiveAutoRefreshNetwork(this)) return;
 
         if (netRefreshTask != null) {
             netRefreshTask.cancel(false);
@@ -326,7 +378,11 @@ public final class NetMonitorService extends Service {
         if (scheduler == null || scheduler.isShutdown()) return;
         netRefreshTask = scheduler.schedule(() -> {
             if (paused || !LiveState.isRunning()) return;
-            if (!Prefs.isEffectiveAutoRefreshNetwork(this)) return;
+            if (!hasActiveInternetNetwork()) {
+                enterNoNetworkStandby();
+                return;
+            }
+            if (!wakingFromOffline && !Prefs.isEffectiveAutoRefreshNetwork(this)) return;
             if (!screenOn) {
                 String policy = Prefs.getEffectiveScreenOffMode(this);
                 if (Prefs.SCREEN_OFF_OFF.equals(policy)) {
@@ -334,7 +390,7 @@ public final class NetMonitorService extends Service {
                     return;
                 }
                 long gen = prober.resetWindow();
-                LiveState.resetAll();
+                LiveState.resetMetricsKeepChart();
                 cancelProbeSchedule();
                 steadyProbeInFlight.set(false);
                 dispatchAsyncProbe(gen, false);
@@ -348,7 +404,7 @@ public final class NetMonitorService extends Service {
 
     private synchronized void onScreenOff() {
         screenOn = false;
-        if (paused || !LiveState.isRunning()) return;
+        if (paused || !LiveState.isRunning() || noNetworkStandby) return;
 
         // Pause 1s speed/notification redraw loop while screen is off
         stopSpeedLoop();
@@ -372,6 +428,13 @@ public final class NetMonitorService extends Service {
     private synchronized void onScreenOn() {
         screenOn = true;
         if (paused || !LiveState.isRunning()) return;
+
+        if (!hasActiveInternetNetwork()) {
+            enterNoNetworkStandby();
+            return;
+        }
+        noNetworkStandby = false;
+        LiveState.setNoNetwork(false);
 
         startSpeedLoop();
         String policy = Prefs.getEffectiveScreenOffMode(this);
@@ -421,6 +484,23 @@ public final class NetMonitorService extends Service {
 
         speedTask = scheduler.scheduleAtFixedRate(() -> {
             try {
+                if (noNetworkStandby || !hasActiveInternetNetwork()) {
+                    currentRxBps = 0L;
+                    currentTxBps = 0L;
+                    if (!noNetworkStandby && !paused && LiveState.isRunning()) {
+                        enterNoNetworkStandby();
+                    }
+                    return;
+                }
+                // Save battery in background when notification speed is Off and UI is closed
+                if (!LiveState.hasUiListeners() && !Prefs.isSpeedEnabled(this)) {
+                    currentRxBps = 0L;
+                    currentTxBps = 0L;
+                    lastRxBytes = -1;
+                    lastTxBytes = -1;
+                    return;
+                }
+
                 long now = System.currentTimeMillis();
                 long rx = TrafficStats.getTotalRxBytes();
                 long tx = TrafficStats.getTotalTxBytes();
@@ -435,7 +515,7 @@ public final class NetMonitorService extends Service {
                 lastTxBytes = tx;
                 lastTrafficMs = now;
 
-                // Rolling window for notification speed (user selects 2s or 3s avg)
+                // Rolling window for notification speed (user selects Instant / 2s / 3s avg)
                 rxWindow[speedIdx] = instRx;
                 txWindow[speedIdx] = instTx;
                 speedIdx = (speedIdx + 1) % 3;
@@ -460,17 +540,25 @@ public final class NetMonitorService extends Service {
     }
 
     /**
-     * Full reset + 2-stage warmup:
-     *  - Stage 1 (0..5s):  Calculating 5..4..3..2..1, 10 probes @ 2/sec (every 500ms)
-     *  - Stage 2 (5..15s): Normalising, shows preliminary numbers, 10 probes @ 1/sec
-     *  - Stage 3 (15s+):   Steady state (no tag) @ user's chosen interval (default 5s)
+     * Full reset + 3-stage tapered warmup:
+     *  - Stage 1 (0..5s):   Calculating 5..4..3..2..1, 10 probes @ 2/sec (every 500ms)
+     *  - Stage 2 (5..15s):  Normalising, shows preliminary numbers, 10 probes @ 1/sec
+     *  - Stage 3 (15..40s): Silent settling bridge (5 probes @ every 5s) when user interval > 5s
+     *  - Stage 4 (40s+):    Steady state @ user's chosen interval (default 10s)
      */
     private synchronized void startWarmupCycle() {
         cancelProbeSchedule();
         steadyProbeInFlight.set(false);
 
+        if (!hasActiveInternetNetwork()) {
+            enterNoNetworkStandby();
+            return;
+        }
+        noNetworkStandby = false;
+        LiveState.setNoNetwork(false);
+
         final long gen = prober.resetWindow();
-        LiveState.resetAll();
+        LiveState.resetMetricsKeepChart();
         LiveState.setWarmup(LiveState.PHASE_CALCULATING, 5);
         updateNotification(null, true);
 
@@ -478,7 +566,7 @@ public final class NetMonitorService extends Service {
         for (int s = 1; s <= 4; s++) {
             final int rem = 5 - s;
             probeSchedule.add(scheduler.schedule(() -> {
-                if (paused || prober.getGeneration() != gen) return;
+                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                 LiveState.setWarmup(LiveState.PHASE_CALCULATING, rem);
                 updateNotification(LiveState.getLatest(), true);
             }, s, TimeUnit.SECONDS));
@@ -487,14 +575,14 @@ public final class NetMonitorService extends Service {
         // Stage 1: 10 probes at 2/sec (every 500ms: 0ms, 500ms, ..., 4500ms)
         for (int i = 0; i < 10; i++) {
             probeSchedule.add(scheduler.schedule(() -> {
-                if (paused || prober.getGeneration() != gen) return;
+                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                 dispatchAsyncProbe(gen, true);
             }, i * 500L, TimeUnit.MILLISECONDS));
         }
 
         // Transition at t = 5s -> Normalising (preliminary numbers unlocked)
         probeSchedule.add(scheduler.schedule(() -> {
-            if (paused || prober.getGeneration() != gen) return;
+            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
             LiveState.setWarmup(LiveState.PHASE_NORMALISING, 0);
             updateNotification(LiveState.getLatest(), true);
         }, 5000L, TimeUnit.MILLISECONDS));
@@ -502,14 +590,14 @@ public final class NetMonitorService extends Service {
         // Stage 2: 10 more probes at 1/sec (t = 5s, 6s, ..., 14s) to fill full 20-probe window
         for (int i = 0; i < 10; i++) {
             probeSchedule.add(scheduler.schedule(() -> {
-                if (paused || prober.getGeneration() != gen) return;
+                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                 dispatchAsyncProbe(gen, false);
             }, 5000L + (i * 1000L), TimeUnit.MILLISECONDS));
         }
 
-        // Transition at t = 15s -> Steady state (remove Normalising tag & resume user interval)
+        // Transition at t = 15s -> Clear Normalising tag (silent taper if interval > 5s)
         probeSchedule.add(scheduler.schedule(() -> {
-            if (paused || prober.getGeneration() != gen) return;
+            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
             LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
             updateNotification(LiveState.getLatest(), true);
             if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
@@ -517,7 +605,27 @@ public final class NetMonitorService extends Service {
                 needsRefreshOnScreenOn = true;
                 return;
             }
-            startSteadyLoop(gen, getActiveSteadyIntervalSec());
+            int userInt = Prefs.getIntervalSec(this);
+            if (screenOn && userInt > 5) {
+                // Stage 3 (silent): 5 probes every 5s (t = 20s, 25s, 30s, 35s, 40s), then steady loop
+                for (int k = 1; k <= 5; k++) {
+                    probeSchedule.add(scheduler.schedule(() -> {
+                        if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                        dispatchAsyncProbe(gen, false);
+                    }, k * 5000L, TimeUnit.MILLISECONDS));
+                }
+                probeSchedule.add(scheduler.schedule(() -> {
+                    if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                    if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
+                        screenOffPaused = true;
+                        needsRefreshOnScreenOn = true;
+                        return;
+                    }
+                    startSteadyLoop(gen, getActiveSteadyIntervalSec());
+                }, 25000L, TimeUnit.MILLISECONDS));
+            } else {
+                startSteadyLoop(gen, getActiveSteadyIntervalSec());
+            }
         }, 15000L, TimeUnit.MILLISECONDS));
     }
 
@@ -541,12 +649,17 @@ public final class NetMonitorService extends Service {
 
     private void runProbeSync(final long gen, final boolean fastBurst) {
         try {
-            if (paused || prober.getGeneration() != gen) return;
+            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+            if (!hasActiveInternetNetwork()) {
+                enterNoNetworkStandby();
+                return;
+            }
             String target = Prefs.getTarget(this);
             String mode = Prefs.getMode(this);
             ProbeResult res = prober.probe(this, target, mode, currentRxBps, currentTxBps, fastBurst, gen);
-            if (res == null || paused || prober.getGeneration() != gen) return;
+            if (res == null || paused || noNetworkStandby || prober.getGeneration() != gen) return;
             LiveState.pushProbe(res);
+            SessionRecorder.recordSample(res);
             if (LiveState.getWarmupPhase() != LiveState.PHASE_CALCULATING) {
                 updateNotification(res, false);
             }
@@ -594,9 +707,13 @@ public final class NetMonitorService extends Service {
             }
             Notification n = buildNotification(res);
             if (n == null) return;
+            if (!force && pendingNotifSig.equals(lastNotifSig)) {
+                return;
+            }
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.notify(NOTIF_ID, n);
+                lastNotifSig = pendingNotifSig;
                 lastNotifyMs = now;
             }
         } catch (Throwable ignored) {}
@@ -658,6 +775,10 @@ public final class NetMonitorService extends Service {
         if (paused) {
             titleStr = "⏸ --%" + speedSuffix;
             line2Str = "Paused";
+        } else if (noNetworkStandby) {
+            titleStr = "⚪ No Internet";
+            line2Str = "Waiting for network…";
+            accentColor = 0xFF64748B;
         } else if (phase == LiveState.PHASE_CALCULATING) {
             int showSec = Math.max(1, calcSec);
             titleStr = "⚪ --%" + speedSuffix;
@@ -713,7 +834,11 @@ public final class NetMonitorService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
 
-        b.setSmallIcon(buildStatusBarIcon(res, phase, calcSec))
+        Icon smallIcon = buildStatusBarIcon(res, phase, calcSec);
+        pendingNotifSig = titleStr + "|" + (line2Str != null ? line2Str : "") + "|" + lastIconKey
+                + "|" + paused + "|" + noNetworkStandby + "|" + isPro;
+
+        b.setSmallIcon(smallIcon)
                 .setColor(accentColor)
                 .setContentTitle(mono(titleStr))
                 .setSortKey("zzzz_netpulse")
@@ -758,6 +883,9 @@ public final class NetMonitorService extends Service {
         if (paused) {
             top = "II";
             sub = "PAUS";
+        } else if (noNetworkStandby) {
+            top = "OFF";
+            sub = "NET";
         } else if (phase == LiveState.PHASE_CALCULATING) {
             top = String.valueOf(Math.max(1, calcSec));
             sub = "CALC";

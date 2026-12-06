@@ -43,6 +43,7 @@ public final class ProbeResult {
     public final String transportLabel;// VPN + Wi-Fi, VPN + Mobile, Wi-Fi, Mobile, No Network
     public final String errorDetail;
     public final long timestampMs;
+    public final boolean sessionBreak;
 
     public ProbeResult(
             String targetDisplay,
@@ -112,22 +113,52 @@ public final class ProbeResult {
         this.transportLabel = transportLabel;
         this.errorDetail = errorDetail;
         this.timestampMs = timestampMs;
+        this.sessionBreak = false;
+    }
+
+    private ProbeResult(ProbeResult src, long rxBps, long txBps, String transport, boolean sessionBreak) {
+        this.targetDisplay = src.targetDisplay;
+        this.resolvedIp = src.resolvedIp;
+        this.dnsPoisoned = src.dnsPoisoned;
+        this.tcpSuccess = src.tcpSuccess;
+        this.tcpMs = src.tcpMs;
+        this.realAttempted = src.realAttempted;
+        this.realSuccess = src.realSuccess;
+        this.realDelayMs = src.realDelayMs;
+        this.dnsMs = src.dnsMs;
+        this.httpStatus = src.httpStatus;
+        this.jitterMs = src.jitterMs;
+        this.tcpJitterMs = src.tcpJitterMs;
+        this.lossPercent = src.lossPercent;
+        this.avgTcpMs = src.avgTcpMs;
+        this.minTcpMs = src.minTcpMs;
+        this.maxTcpMs = src.maxTcpMs;
+        this.avgRealMs = src.avgRealMs;
+        this.avg2TcpMs = src.avg2TcpMs;
+        this.avg2RealMs = src.avg2RealMs;
+        this.avg2JitterMs = src.avg2JitterMs;
+        this.avg2Score = src.avg2Score;
+        this.avg3TcpMs = src.avg3TcpMs;
+        this.avg3RealMs = src.avg3RealMs;
+        this.avg3JitterMs = src.avg3JitterMs;
+        this.avg3Score = src.avg3Score;
+        this.rxBytesPerSec = rxBps;
+        this.txBytesPerSec = txBps;
+        this.qualityScore = src.qualityScore;
+        this.qualityGrade = src.qualityGrade;
+        this.netStatus = src.netStatus;
+        this.transportLabel = transport != null ? transport : src.transportLabel;
+        this.errorDetail = src.errorDetail;
+        this.timestampMs = src.timestampMs;
+        this.sessionBreak = sessionBreak;
     }
 
     public ProbeResult withSpeeds(long rxBps, long txBps, String transport) {
-        return new ProbeResult(
-                targetDisplay, resolvedIp, dnsPoisoned,
-                tcpSuccess, tcpMs,
-                realAttempted, realSuccess, realDelayMs, dnsMs, httpStatus,
-                jitterMs, tcpJitterMs, lossPercent,
-                avgTcpMs, minTcpMs, maxTcpMs, avgRealMs,
-                avg2TcpMs, avg2RealMs, avg2JitterMs, avg2Score,
-                avg3TcpMs, avg3RealMs, avg3JitterMs, avg3Score,
-                rxBps, txBps,
-                qualityScore, qualityGrade, netStatus,
-                transport != null ? transport : transportLabel,
-                errorDetail, timestampMs
-        );
+        return new ProbeResult(this, rxBps, txBps, transport, this.sessionBreak);
+    }
+
+    public ProbeResult withSessionBreak(boolean isBreak) {
+        return new ProbeResult(this, this.rxBytesPerSec, this.txBytesPerSec, this.transportLabel, isBreak);
     }
 
     public int notifTcpMs(int avgCount) {

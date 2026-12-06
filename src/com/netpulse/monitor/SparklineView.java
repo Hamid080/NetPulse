@@ -2,6 +2,7 @@ package com.netpulse.monitor;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.view.View;
@@ -14,6 +15,7 @@ public final class SparklineView extends View {
     private List<ProbeResult> samples = Collections.emptyList();
 
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tcpPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint realPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -25,6 +27,11 @@ public final class SparklineView extends View {
 
         gridPaint.setColor(0xFF1E293B);
         gridPaint.setStrokeWidth(1f * dp);
+
+        dividerPaint.setColor(0xFF64748B);
+        dividerPaint.setStyle(Paint.Style.STROKE);
+        dividerPaint.setStrokeWidth(1.2f * dp);
+        dividerPaint.setPathEffect(new DashPathEffect(new float[]{4f * dp, 4f * dp}, 0f));
 
         labelPaint.setColor(0xFF64748B);
         labelPaint.setTextSize(10f * dp);
@@ -100,6 +107,14 @@ public final class SparklineView extends View {
         for (int i = 0; i < count; i++) {
             ProbeResult r = samples.get(i);
             float x = count == 1 ? (padL + chartW) : (padL + i * stepX);
+
+            // Vertical dashed divider at refresh / resume / network-switch boundary
+            if (i > 0 && r.sessionBreak) {
+                tcpStarted = false;
+                realStarted = false;
+                float divX = x - (stepX * 0.5f);
+                canvas.drawLine(divX, padT, divX, padT + chartH, dividerPaint);
+            }
 
             if (r.tcpSuccess && r.tcpMs > 0) {
                 float y = padT + chartH * (1f - Math.min(1f, (float) r.tcpMs / maxMs));
