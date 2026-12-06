@@ -581,12 +581,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         proSettingsCard = proGroup;
         root.addView(proGroup, lpMatchWrap(0, 0, 0, 0));
 
-        // --- CARD 1: PROBING & TARGET ---
-        LinearLayout probeCard = makeCard();
-        proGroup.addView(probeCard, lpMatchWrap(0, 0, 0, dp(12)));
-
-        probeCard.addView(makeText("Probing & Target", 14, 0xFF38BDF8, true),
-                lpMatchWrap(0, 0, 0, dp(10)));
+        // --- CARD 1: PROBING & TARGET (collapsible, collapsed by default) ---
+        LinearLayout probeCard = makeCollapsibleCard(proGroup, "Probing & Target", 0xFF38BDF8, false);
 
         probeCard.addView(makeText("Target IP or Domain (:port optional)", 12, 0xFF94A3B8, true),
                 lpMatchWrap(0, 0, 0, dp(6)));
@@ -660,12 +656,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             intRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
 
-        // --- CARD 2: NOTIFICATION & DISPLAY ---
-        LinearLayout notifCard = makeCard();
-        proGroup.addView(notifCard, lpMatchWrap(0, 0, 0, dp(12)));
-
-        notifCard.addView(makeText("Notification & Display", 14, 0xFF38BDF8, true),
-                lpMatchWrap(0, 0, 0, dp(10)));
+        // --- CARD 2: NOTIFICATION & DISPLAY (collapsible, collapsed by default) ---
+        LinearLayout notifCard = makeCollapsibleCard(proGroup, "Notification & Display", 0xFF38BDF8, false);
 
         notifCard.addView(makeText("Status Bar Icon", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout iconRow = new LinearLayout(this);
@@ -773,12 +765,8 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         spdAvgRow.addView(btnSpeedAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // --- CARD 3: BEHAVIOR & BATTERY ---
-        LinearLayout behavCard = makeCard();
-        proGroup.addView(behavCard, lpMatchWrap(0, 0, 0, dp(12)));
-
-        behavCard.addView(makeText("Behavior & Battery", 14, 0xFF38BDF8, true),
-                lpMatchWrap(0, 0, 0, dp(10)));
+        // --- CARD 3: BEHAVIOR & BATTERY (collapsible, collapsed by default) ---
+        LinearLayout behavCard = makeCollapsibleCard(proGroup, "Behavior & Battery", 0xFF38BDF8, false);
 
         behavCard.addView(makeText("Auto-Refresh on Network / VPN Change", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout autoRefRow = new LinearLayout(this);
@@ -1673,6 +1661,27 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         card.setPadding(dp(14), dp(12), dp(14), dp(12));
         card.setBackground(makeRoundedBg(0xFF131B2E, 0xFF1E293B, dp(14)));
         return card;
+    }
+
+    private LinearLayout makeCollapsibleCard(LinearLayout parent, String title, int titleColor, boolean expandedByDefault) {
+        LinearLayout card = makeCard();
+        parent.addView(card, lpMatchWrap(0, 0, 0, dp(12)));
+
+        TextView header = makeText(title + (expandedByDefault ? " ▾" : " ▸"), 13.5f, titleColor, true);
+        header.setPadding(0, dp(2), 0, dp(2));
+        card.addView(header, lpMatchWrap(0, 0, 0, 0));
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setVisibility(expandedByDefault ? View.VISIBLE : View.GONE);
+        card.addView(body, lpMatchWrap(0, dp(10), 0, 0));
+
+        header.setOnClickListener(v -> {
+            boolean willExpand = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(willExpand ? View.VISIBLE : View.GONE);
+            header.setText(title + (willExpand ? " ▾" : " ▸"));
+        });
+        return body;
     }
 
     private LinearLayout makeMetricBox(String label, TextView val, TextView sub) {
