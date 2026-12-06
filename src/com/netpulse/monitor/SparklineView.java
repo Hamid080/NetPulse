@@ -7,13 +7,9 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.view.View;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Date;
 import java.util.List;
-import java.util.Locale;
-import java.util.TimeZone;
 
 public final class SparklineView extends View {
 
@@ -29,6 +25,8 @@ public final class SparklineView extends View {
     private final Paint timePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tcpPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint realPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tcpDotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint realDotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint failPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public SparklineView(Context ctx) {
@@ -51,15 +49,21 @@ public final class SparklineView extends View {
 
         tcpPaint.setColor(0xFF38BDF8); // cyan
         tcpPaint.setStyle(Paint.Style.STROKE);
-        tcpPaint.setStrokeWidth(2.2f * dp);
+        tcpPaint.setStrokeWidth(2.0f * dp);
         tcpPaint.setStrokeCap(Paint.Cap.ROUND);
         tcpPaint.setStrokeJoin(Paint.Join.ROUND);
 
         realPaint.setColor(0xFFF59E0B); // amber
         realPaint.setStyle(Paint.Style.STROKE);
-        realPaint.setStrokeWidth(2.2f * dp);
+        realPaint.setStrokeWidth(2.0f * dp);
         realPaint.setStrokeCap(Paint.Cap.ROUND);
         realPaint.setStrokeJoin(Paint.Join.ROUND);
+
+        tcpDotPaint.setColor(0xFF38BDF8);
+        tcpDotPaint.setStyle(Paint.Style.FILL);
+
+        realDotPaint.setColor(0xFFF59E0B);
+        realDotPaint.setStyle(Paint.Style.FILL);
 
         failPaint.setColor(0xFFEF4444); // red
         failPaint.setStyle(Paint.Style.FILL);
@@ -70,10 +74,20 @@ public final class SparklineView extends View {
         invalidate();
     }
 
-    private static String formatClock(long ms, boolean showSeconds) {
-        SimpleDateFormat sdf = new SimpleDateFormat(showSeconds ? "HH:mm:ss" : "HH:mm", Locale.US);
-        sdf.setTimeZone(TimeZone.getDefault());
-        return sdf.format(new Date(ms));
+    private static String formatRelTick(long secAgo) {
+        if (secAgo <= 0) return "now";
+        if (secAgo % 60 == 0) return "-" + (secAgo / 60) + "m";
+        if (secAgo > 60) return "-" + (secAgo / 60) + "m" + (secAgo % 60) + "s";
+        return "-" + secAgo + "s";
+    }
+
+    private static long[] pickRelativeTicks(long spanSec) {
+        if (spanSec >= 240) return new long[]{300, 180, 60};
+        if (spanSec >= 150) return new long[]{180, 120, 60};
+        if (spanSec >= 90)  return new long[]{120, 60, 30};
+        if (spanSec >= 50)  return new long[]{60, 30, 15};
+        if (spanSec >= 30)  return new long[]{40, 20, 10};
+        return new long[]{20, 10, 5};
     }
 
     @Override
@@ -87,13 +101,12 @@ public final class SparklineView extends View {
         float padL = 38f * dp;
         float padR = 8f * dp;
         float padT = 10f * dp;
-        float padB = 20f * dp; // room for bottom clock time labels
+        float padB = 20f * dp; // room for relative time labels
 
         float chartW = Math.max(1f, w - padL - padR);
         float chartH = Math.max(1f, h - padT - padB);
 
         if (samples.isEmpty()) {
-            // Draw empty baseline grid
             for (int i = 0; i <= 2; i++) {
                 float y = padT + (chartH * i / 2f);
                 canvas.drawLine(padL, y, w - padR, y, gridPaint);
@@ -104,7 +117,7 @@ public final class SparklineView extends View {
             return;
         }
 
-        // Option A: True time-scaled X-axis capped to a 5-minute sliding window
+        // True time-scaled X-axis capped to a 5-minute sliding window
         long winEnd = samples.get(samples.size() - 1).timestampMs;
         if (winEnd <= 0) winEnd = System.currentTimeMillis();
         long earliestInWindow = winEnd - MAX_WINDOW_MS;
@@ -140,17 +153,34 @@ public final class SparklineView extends View {
             canvas.drawText(val + "ms", 2f * dp, y + 3.5f * dp, labelPaint);
         }
 
-        // Bottom X-axis clock time labels (Left, Middle, Right)
-        boolean showSecs = spanMs < 120_000L;
+        // Dynamic relative X-axis labels (e.g. -5m, -3m, -1m, now)
         float timeY = h - 4f * dp;
-        timePaint.setTextAlign(Paint.Align.LEFT);
-        canvas.drawText(formatClock(winStart, showSecs), padL, timeY, timePaint);
-
-        timePaint.setTextAlign(Paint.Align.CENTER);
-        canvas.drawText(formatClock(winStart + spanMs / 2L, showSecs), padL + chartW * 0.5f, timeY, timePaint);
-
+        float nowX = w - padR;
         timePaint.setTextAlign(Paint.Align.RIGHT);
-        canvas.drawText(formatClock(winEnd, showSecs), w - padR, timeY, timePaint);
+        canvas.drawText("now", nowX, timeY, timePaint);
+
+        long spanSec = Math.max(1L, spanMs / 1000L);
+        long[] ticks = pickRelativeTicks(spanSec);
+        float minLabelGap = 32f * dp;
+        float lastLabelLeftX = nowX - 24f * dp;
+
+        // Draw ticks from nearest (right) to oldest (left) so closer labels never collide with "now"
+        for (int t = ticks.length - 1; t >= 0; t--) {
+            long secAgo = ticks[t];
+            if (secAgo * 1000L > spanMs) continue;
+            float frac = 1f - ((float) (secAgo * 1000L) / (float) spanMs);
+            float tx = padL + frac * chartW;
+            if (tx > lastLabelLeftX - minLabelGap) continue;
+
+            if (tx < padL + 14f * dp) {
+                timePaint.setTextAlign(Paint.Align.LEFT);
+                canvas.drawText(formatRelTick(secAgo), padL, timeY, timePaint);
+            } else {
+                timePaint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(formatRelTick(secAgo), tx, timeY, timePaint);
+            }
+            lastLabelLeftX = tx;
+        }
 
         Path tcpPath = new Path();
         boolean tcpStarted = false;
@@ -161,10 +191,18 @@ public final class SparklineView extends View {
         long prevTs = -1L;
         float prevX = padL;
 
-        for (int i = 0; i < visible.size(); i++) {
+        int count = visible.size();
+        float[] xs = new float[count];
+        float[] tcpYs = new float[count];
+        float[] realYs = new float[count];
+
+        for (int i = 0; i < count; i++) {
             ProbeResult r = visible.get(i);
             float frac = Math.max(0f, Math.min(1f, (float) (r.timestampMs - winStart) / (float) spanMs));
             float x = padL + frac * chartW;
+            xs[i] = x;
+            tcpYs[i] = -1f;
+            realYs[i] = -1f;
 
             // Break line on large offline/pause gaps
             if (prevTs > 0 && (r.timestampMs - prevTs) > GAP_BREAK_MS) {
@@ -182,6 +220,7 @@ public final class SparklineView extends View {
 
             if (r.tcpSuccess && r.tcpMs > 0) {
                 float y = padT + chartH * (1f - Math.min(1f, (float) r.tcpMs / maxMs));
+                tcpYs[i] = y;
                 if (!tcpStarted) {
                     tcpPath.moveTo(x, y);
                     tcpStarted = true;
@@ -194,6 +233,7 @@ public final class SparklineView extends View {
 
             if (r.realAttempted && r.realSuccess && r.realDelayMs > 0) {
                 float y = padT + chartH * (1f - Math.min(1f, (float) r.realDelayMs / maxMs));
+                realYs[i] = y;
                 if (!realStarted) {
                     realPath.moveTo(x, y);
                     realStarted = true;
@@ -206,14 +246,33 @@ public final class SparklineView extends View {
 
             boolean failed = (!r.tcpSuccess) || (r.realAttempted && !r.realSuccess) || r.dnsPoisoned;
             if (failed) {
-                canvas.drawCircle(x, padT + 4f * dp, 3.2f * dp, failPaint);
+                canvas.drawCircle(x, padT + 4f * dp, 3.0f * dp, failPaint);
             }
 
             prevTs = r.timestampMs;
             prevX = x;
         }
 
+        // Draw lines first
         canvas.drawPath(realPath, realPaint);
         canvas.drawPath(tcpPath, tcpPaint);
+
+        // Draw tiny micro-dots on both lines at each probe (with 4dp density guard so bursts stay crisp)
+        float dotRadius = 2.0f * dp;
+        float minDotGap = 4.0f * dp;
+        float lastRealDotX = -1000f;
+        float lastTcpDotX = -1000f;
+
+        for (int i = 0; i < count; i++) {
+            boolean isEdge = (i == 0 || i == count - 1);
+            if (realYs[i] >= 0f && (isEdge || (xs[i] - lastRealDotX) >= minDotGap)) {
+                canvas.drawCircle(xs[i], realYs[i], dotRadius, realDotPaint);
+                lastRealDotX = xs[i];
+            }
+            if (tcpYs[i] >= 0f && (isEdge || (xs[i] - lastTcpDotX) >= minDotGap)) {
+                canvas.drawCircle(xs[i], tcpYs[i], dotRadius, tcpDotPaint);
+                lastTcpDotX = xs[i];
+            }
+        }
     }
 }
