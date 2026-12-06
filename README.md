@@ -1,6 +1,6 @@
 # NetPulse
 
-A lightweight (~105 KB), zero-dependency native Android monitor that measures **real international internet quality** — not just ICMP ping or domestic intranet reachability — and displays it live in your status bar and notification shade.
+A lightweight (~150 KB), zero-dependency native Android monitor that measures **real international internet quality** — not just ICMP ping or domestic intranet reachability — and displays it live in your status bar and notification shade.
 
 Built specifically for unstable, throttled, DPI-filtered, or VPN-routed connections (Wi-Fi, Mobile, WireGuard / Mullvad, etc.).
 
@@ -16,54 +16,60 @@ Standard ping apps often report `20 ms / Good` even when international HTTPS tra
 - **Log-Logistic Health Score (`0%` – `100%`)**:
   - `0%` (`OFFLINE`) is reserved strictly for literal offline / 100% probe loss.
   - Connected links score asymptotically from `1%` to `99%` using Real Delay, Jitter, and Probe Loss — so a slow but usable VPN never falsely reads `0% OFFLINE`.
-- **2-Stage Warmup on Start / Refresh / Network Switch**:
-  - **Stage 1 (0–5s)**: `Calculating 5…1` — fires 10 fast probes (2/sec) to build an accurate baseline.
-  - **Stage 2 (5–15s)**: `Normalising` — unlocks live numbers while firing 10 more probes (1/sec) to fill the 20-probe rolling window.
-  - **Stage 3 (15s+)**: Steady-state monitoring at your configured interval (default `5s`).
+- **3-Stage Tapered Warmup (Battery-Friendly `10s` Default)**:
+  - **Stage 1 (`0–5s`)**: `Calculating 5…1` — 10 fast probes (2/sec) for an instant baseline.
+  - **Stage 2 (`5–15s`)**: `Normalising` — unlocks live numbers while firing 10 probes (1/sec) to fill the 20-probe rolling window.
+  - **Stage 3 (`15–40s`)**: Silent settling bridge (5 probes every 5s when steady interval > 5s; skipped if ≤ 5s).
+  - **Steady State (`40s+`)**: Probes at your chosen interval (default **`10s`**).
+- **Zero-Power Offline Standby**: When mobile data/Wi-Fi is off or dropped (e.g., during a non-VoLTE voice call), NetPulse halts all probes and speed polling, zeroes speed to `0`, and wakes automatically the moment connectivity returns.
+
+---
+
+## Live Chart & Session Recorder
+
+- **True Time-Scaled Live Latency Chart**: Plots TCPing (cyan) and Real Delay (amber) by exact timestamp over a 5-minute sliding window with dynamic relative X-axis ticks (`-5m`, `-3m`, `-1m`, `now`), tiny per-probe micro-dots, and vertical dashed dividers on Refresh / Resume / Network Switch.
+- **Session Recorder & Markdown Logs (Advanced Mode)**:
+  - Start/stop recording from the app or directly from the notification shade (`Record` / `Stop Rec`), with a live `● REC` badge in the top bar and `🔴REC` indicator in the notification.
+  - Triggers a silent fast-probe ramp (`10 in 5s → 10 in 10s → steady`) and calculates **recording-only loss %** and averages independently from pre-recording rolling averages.
+  - Stops with a summary popup using your phone's local date, time & timezone, saves the log persistently, and exports clean `.md` reports directly to Android's **Downloads** folder.
 
 ---
 
 ## Modes: Normal vs Advanced
 
-On first launch, NetPulse asks you to choose **Normal** or **Advanced** mode (and you can switch anytime from the top bar):
+On first launch, NetPulse lets you choose **Normal** or **Advanced** mode (switchable anytime from the top bar). All settings are **unified** across both modes, and both modes include a **`↺ Reset to Defaults`** button.
 
 ### Normal Mode
-- **Mellow 1-line notification**: Shows Health `%` (color dot + fixed-width monospace score) and an optional **Total `↕` speed** toggle (`On` / `Off`, independent of quality).
-- **No notification action buttons** — clean and unobtrusive.
-- **Collapsible Speed Burst & Exit IP card** (collapsed by default to keep the dashboard clean; tap to expand).
-- **Auto-Refresh on Network / VPN Change**: Always active — automatically re-runs warmup when switching carrier, Wi-Fi, or VPN.
-- **Screen-Off Probing**: Defaults to `30s` (battery saver), with an `Off (Pause)` toggle.
+- **Mellow 1-line notification**: Health `%` + optional **Total `↕` speed** (`On` / `Off`), no action buttons.
+- **Collapsible Speed Burst & Exit IP card** (tap to expand).
+- **Quick Settings**: Show Speed (`On` / `Off`), Screen-Off Probing (`30s` default / `Off`), and Reset to Defaults.
 
 ### Advanced Mode
-- **Full notification metrics**: Fixed-width monospace line 2 with individual toggles for **TCP**, **RD**, **Jitter**, and **Loss** (all on by default), plus **Refresh / Pause / Exit** action buttons.
-- **Custom targets & presets**: Test any IP or domain (`cp.cloudflare.com:443`, `www.gstatic.com:443`, `am.i.mullvad.net:443`, `1.1.1.1:443`, `8.8.8.8:443`, `github.com:443`, or custom hosts).
-- **Measurement Mode**: `TCPing + Real Delay (HTTPS)` or `TCPing Only`.
-- **Probe Interval**: `2s`, `3s`, `5s` (default), `10s`, or `15s`.
-- **Status Bar Live Icon**: `Health %` (default), `RD ms`, or `TCP ms`.
-- **Notification Speed Display**: `Total ↕` (default), `Separate ↓↑`, or `Off` — never shows Bytes (`0`, `<0.01K`, `0.01K–999K`, `1.00M–999M`).
-- **Normalization Windows**:
-  - Speed normalization: `Instant`, `2s avg`, or `3s avg` (default).
-  - Metrics normalization: `Instant`, `2-probe avg` (default), or `3-probe avg`.
-- **Auto-Refresh on Network / VPN Change**: Toggle `On` (default) / `Off`.
-- **Screen-Off Probing**: `Keep`, `30s` (default), `1 min`, or `Off`.
+Organized into 3 clean settings cards:
+1. **Probing & Target**: Custom IP/domain + presets (`cp.cloudflare.com:443`, `www.gstatic.com:443`, `am.i.mullvad.net:443`, `1.1.1.1:443`, `8.8.8.8:443`, `github.com:443`), Measurement Mode (`HTTPS` / `TCPing Only`), Steady Probe Interval (`2s`, `3s`, `5s`, `10s` default, `15s`).
+2. **Notification & Display**: Status Bar Icon (`Health %` / `RD ms` / `TCP ms`), Metrics Shown (`TCP / RD / Jitter / Loss`), Metrics Averaging (`Instant` / `2-probe` / `3-probe`), Speed Display (`Total ↕` / `Separate ↓↑` / `Off` — always in `KB/s` & `MB/s`, never bits), Speed Averaging (`Instant` / `2s` / `3s`), plus notification actions **`Record | Refresh | Pause`**.
+3. **Behavior & Battery**: Auto-Refresh on Network / VPN Change (`On` / `Off`), Screen-Off Probing (`Keep` / `30s` default / `1 min` / `Off`), and Reset to Defaults.
 
 ---
 
-## Speed Burst & Exit IP Tools
+## Speed Burst, Exit IP & Updates
 
 - **Download & Upload Bursts**: Configurable `1` – `100 MB` (default `3 MB`), always reported in **Megabytes per second (`MB/s`)**.
-- **Exit IP / Mullvad Check**: Queries `am.i.mullvad.net/json` (with Cloudflare trace fallback) to verify your current public exit IP, country, and VPN status.
+- **Exit IP / Mullvad Check**: Verifies your current public exit IP, country, and VPN status via `am.i.mullvad.net/json` (Cloudflare trace fallback).
+- **In-App Update Checker**: Automatically checks GitHub Releases (6-hour cooldown) and offers a manual **Check for Updates** link in the footer.
 
 ---
 
-## Building from Source (Termux / Android)
+## Installation & Building from Source
 
-NetPulse has **zero Gradle or external library dependencies** and compiles directly on-device in Termux using `aapt2`, `javac`, `d8`, `apksigner`, and Python 3:
+- **Prebuilt APK**: Download the latest `NetPulse-vX.Y.Z.apk` from [GitHub Releases](https://github.com/Hamid080/NetPulse/releases/latest).
+- **Play Protect / Sideload Note**: Because NetPulse is an open-source app signed with a self-signed keystore and not distributed via the Google Play Store, Android/MIUI may show an *"Unrecognized developer"* warning on install. Tap **More details → Install anyway**.
+- **Updating on MIUI / Android**: Tap **EXIT** inside the app before installing an updated APK so the package installer doesn't stall on the running foreground service.
+
+### Build Locally (Termux / Linux, zero Gradle)
 
 ```bash
 ./build.sh
 ```
 
-`build.sh` automatically bumps `versionCode` / `versionName`, compiles and 4-byte aligns `resources.arsc` + `classes.dex`, signs `build/NetPulse.apk`, verifies alignment & signature, and copies the APK to `/storage/emulated/0/Download/NetPulse.apk`.
-
-> **Updating on MIUI / Android:** Tap **Exit** on the running NetPulse notification before installing an updated APK so the system package installer doesn't stall on the active foreground service.
+`build.sh` auto-bumps `versionCode` / `versionName`, compiles with `aapt2`, `javac --release 11`, and `d8 --min-api 26`, 4-byte aligns `resources.arsc` + `classes.dex`, signs & verifies `build/NetPulse.apk`, and copies it to `/storage/emulated/0/Download/NetPulse.apk`.
