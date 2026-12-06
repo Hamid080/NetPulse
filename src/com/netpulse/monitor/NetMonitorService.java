@@ -47,6 +47,7 @@ public final class NetMonitorService extends Service {
     public static final String ACTION_PROBE_NOW = "com.netpulse.monitor.ACTION_PROBE_NOW";
     public static final String ACTION_RELOAD_CONFIG = "com.netpulse.monitor.ACTION_RELOAD_CONFIG";
     public static final String ACTION_UPDATE_ICON = "com.netpulse.monitor.ACTION_UPDATE_ICON";
+    public static final String ACTION_RECORD_TOGGLE = "com.netpulse.monitor.ACTION_RECORD_TOGGLE";
 
     private static final String CHANNEL_ID = "netpulse_live_v1";
     private static final int NOTIF_ID = 1001;
@@ -151,6 +152,25 @@ public final class NetMonitorService extends Service {
 
         if (ACTION_UPDATE_ICON.equals(action)) {
             updateNotification(LiveState.getLatest(), true);
+            return START_STICKY;
+        }
+
+        if (ACTION_RECORD_TOGGLE.equals(action)) {
+            if (!SessionRecorder.isRecording()) {
+                if (paused) {
+                    paused = false;
+                    LiveState.setStatus(true, false);
+                    startSpeedLoop();
+                }
+                SessionRecorder.startRecording(Prefs.getTarget(this));
+                LiveState.notifyRecordingChanged(true, null);
+                startRecordingProbeRamp();
+                updateNotification(LiveState.getLatest(), true);
+            } else {
+                SessionRecorder.SessionLog completed = SessionRecorder.stopRecording(this);
+                LiveState.notifyRecordingChanged(false, completed);
+                updateNotification(LiveState.getLatest(), true);
+            }
             return START_STICKY;
         }
 
@@ -629,6 +649,71 @@ public final class NetMonitorService extends Service {
         }, 15000L, TimeUnit.MILLISECONDS));
     }
 
+    /**
+     * Silent fast-probe ramp when starting a recording:
+     *  - Does NOT reset the notification rolling window and shows NO Calculating/Normalising tags.
+     *  - Fires 10 probes in 5s (2/sec), then 10 probes in 10s (1/sec), then 5 probes in 25s (if interval > 5s),
+     *    then resumes steady interval — giving rich data & accurate recording-only loss % quickly.
+     */
+    private synchronized void startRecordingProbeRamp() {
+        if (!hasActiveInternetNetwork()) {
+            enterNoNetworkStandby();
+            return;
+        }
+        noNetworkStandby = false;
+        LiveState.setNoNetwork(false);
+
+        cancelProbeSchedule();
+        steadyProbeInFlight.set(false);
+        final long gen = prober.getGeneration();
+
+        // 10 probes in 5 seconds (every 500ms)
+        for (int i = 0; i < 10; i++) {
+            probeSchedule.add(scheduler.schedule(() -> {
+                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                dispatchAsyncProbe(gen, true);
+            }, i * 500L, TimeUnit.MILLISECONDS));
+        }
+
+        // 10 probes in next 10 seconds (every 1000ms)
+        for (int i = 0; i < 10; i++) {
+            probeSchedule.add(scheduler.schedule(() -> {
+                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                dispatchAsyncProbe(gen, false);
+            }, 5000L + (i * 1000L), TimeUnit.MILLISECONDS));
+        }
+
+        // At t = 15s: taper 5x5s if user interval > 5s, else straight to steady loop
+        probeSchedule.add(scheduler.schedule(() -> {
+            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+            if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
+                screenOffPaused = true;
+                needsRefreshOnScreenOn = true;
+                return;
+            }
+            int userInt = Prefs.getIntervalSec(this);
+            if (screenOn && userInt > 5) {
+                for (int k = 1; k <= 5; k++) {
+                    probeSchedule.add(scheduler.schedule(() -> {
+                        if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                        dispatchAsyncProbe(gen, false);
+                    }, k * 5000L, TimeUnit.MILLISECONDS));
+                }
+                probeSchedule.add(scheduler.schedule(() -> {
+                    if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                    if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
+                        screenOffPaused = true;
+                        needsRefreshOnScreenOn = true;
+                        return;
+                    }
+                    startSteadyLoop(gen, getActiveSteadyIntervalSec());
+                }, 25000L, TimeUnit.MILLISECONDS));
+            } else {
+                startSteadyLoop(gen, getActiveSteadyIntervalSec());
+            }
+        }, 15000L, TimeUnit.MILLISECONDS));
+    }
+
     private synchronized void startSteadyLoop(final long gen, final int intervalSec) {
         int sec = Math.max(2, intervalSec);
         probeSchedule.add(scheduler.scheduleWithFixedDelay(() -> {
@@ -731,6 +816,11 @@ public final class NetMonitorService extends Service {
         PendingIntent contentPi = PendingIntent.getActivity(
                 this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
+        PendingIntent recordPi = PendingIntent.getService(
+                this, 4,
+                new Intent(this, NetMonitorService.class).setAction(ACTION_RECORD_TOGGLE),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
         PendingIntent refreshPi = PendingIntent.getService(
                 this, 1,
                 new Intent(this, NetMonitorService.class).setAction(ACTION_PROBE_NOW),
@@ -741,12 +831,8 @@ public final class NetMonitorService extends Service {
                 new Intent(this, NetMonitorService.class).setAction(ACTION_PAUSE_TOGGLE),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        PendingIntent exitPi = PendingIntent.getService(
-                this, 3,
-                new Intent(this, NetMonitorService.class).setAction(ACTION_STOP),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
         boolean isPro = Prefs.isProMode(this);
+        boolean isRec = SessionRecorder.isRecording();
 
         String speedSuffix;
         if (!isPro) {
@@ -830,13 +916,17 @@ public final class NetMonitorService extends Service {
             }
         }
 
+        if (isRec) {
+            titleStr = titleStr + " 🔴REC";
+        }
+
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
 
         Icon smallIcon = buildStatusBarIcon(res, phase, calcSec);
         pendingNotifSig = titleStr + "|" + (line2Str != null ? line2Str : "") + "|" + lastIconKey
-                + "|" + paused + "|" + noNetworkStandby + "|" + isPro;
+                + "|" + paused + "|" + noNetworkStandby + "|" + isPro + "|" + isRec;
 
         b.setSmallIcon(smallIcon)
                 .setColor(accentColor)
@@ -852,11 +942,11 @@ public final class NetMonitorService extends Service {
             b.setContentText(mono(line2Str));
         }
 
-        // Action buttons only in Pro Mode (Normal Mode stays mellow & buttonless)
+        // Action buttons only in Advanced Mode: Record | Refresh | Pause (Exit stays inside the app)
         if (isPro) {
-            b.addAction(new Notification.Action.Builder(null, "Refresh", refreshPi).build())
-                    .addAction(new Notification.Action.Builder(null, paused ? "Resume" : "Pause", pausePi).build())
-                    .addAction(new Notification.Action.Builder(null, "Exit", exitPi).build());
+            b.addAction(new Notification.Action.Builder(null, isRec ? "Stop Rec" : "Record", recordPi).build())
+                    .addAction(new Notification.Action.Builder(null, "Refresh", refreshPi).build())
+                    .addAction(new Notification.Action.Builder(null, paused ? "Resume" : "Pause", pausePi).build());
         }
 
         return b.build();

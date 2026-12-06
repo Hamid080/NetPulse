@@ -109,6 +109,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnProScreenOff;
 
     // Session recorder & saved logs views (Advanced Mode)
+    private TextView tvTopRecBadge;
     private LinearLayout sessionCard;
     private TextView tvRecStatus;
     private Button btnRecordToggle;
@@ -300,7 +301,20 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         titleCol.setOrientation(LinearLayout.VERTICAL);
         topBar.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        titleCol.addView(makeText("NetPulse", 22, 0xFFF8FAFC, true));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleCol.addView(titleRow);
+
+        titleRow.addView(makeText("NetPulse", 22, 0xFFF8FAFC, true));
+
+        tvTopRecBadge = makeText("● REC", 10.5f, 0xFFFFFFFF, true);
+        tvTopRecBadge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        tvTopRecBadge.setBackground(makeRoundedBg(0xFFDC2626, 0xFFF87171, dp(10)));
+        tvTopRecBadge.setVisibility(View.GONE);
+        tvTopRecBadge.setOnClickListener(v -> toggleSessionRecording());
+        titleRow.addView(tvTopRecBadge, lpWrapWrap(dp(8), 0, 0, 0));
+
         tvTransport = makeText("Detecting network…", 12, 0xFF94A3B8, false);
         titleCol.addView(tvTransport);
 
@@ -536,7 +550,29 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         btnResetNormal.setOnClickListener(v -> confirmResetDefaults());
         normalSettingsCard.addView(btnResetNormal, lpMatchWrap(0, 0, 0, 0));
 
-        // 5b. PRO MODE TARGET, PROBE & NOTIFICATION SETTINGS CARD
+        // 5b. SESSION RECORDER & SAVED LOGS CARD (Advanced Mode — above Target IP/Domain)
+        sessionCard = makeCard();
+        root.addView(sessionCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        LinearLayout recHead = new LinearLayout(this);
+        recHead.setOrientation(LinearLayout.HORIZONTAL);
+        recHead.setGravity(Gravity.CENTER_VERTICAL);
+        sessionCard.addView(recHead, lpMatchWrap(0, 0, 0, dp(8)));
+
+        recHead.addView(makeText("Session Recorder & Logs", 13, 0xFFE2E8F0, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvRecStatus = makeText("Idle", 11.5f, 0xFF94A3B8, true);
+        recHead.addView(tvRecStatus);
+
+        btnRecordToggle = makePillButton("● Start Recording", 0xFF0284C7, 0xFFFFFFFF);
+        btnRecordToggle.setOnClickListener(v -> toggleSessionRecording());
+        sessionCard.addView(btnRecordToggle, lpMatchWrap(0, 0, 0, dp(10)));
+
+        savedLogsContainer = new LinearLayout(this);
+        savedLogsContainer.setOrientation(LinearLayout.VERTICAL);
+        sessionCard.addView(savedLogsContainer, lpMatchWrap(0, 0, 0, 0));
+
+        // 5c. ADVANCED MODE TARGET, PROBE & NOTIFICATION SETTINGS CARD
         LinearLayout cfgCard = makeCard();
         proSettingsCard = cfgCard;
         root.addView(cfgCard, lpMatchWrap(0, 0, 0, dp(12)));
@@ -785,28 +821,6 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         Button btnResetPro = makePillButton("↺ Reset to Defaults", 0xFF1E293B, 0xFFF87171);
         btnResetPro.setOnClickListener(v -> confirmResetDefaults());
         cfgCard.addView(btnResetPro, lpMatchWrap(0, 0, 0, 0));
-
-        // 5c. SESSION RECORDER & SAVED LOGS CARD (Advanced Mode)
-        sessionCard = makeCard();
-        root.addView(sessionCard, lpMatchWrap(0, 0, 0, dp(12)));
-
-        LinearLayout recHead = new LinearLayout(this);
-        recHead.setOrientation(LinearLayout.HORIZONTAL);
-        recHead.setGravity(Gravity.CENTER_VERTICAL);
-        sessionCard.addView(recHead, lpMatchWrap(0, 0, 0, dp(8)));
-
-        recHead.addView(makeText("Session Recorder & Logs", 13, 0xFFE2E8F0, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tvRecStatus = makeText("Idle", 11.5f, 0xFF94A3B8, true);
-        recHead.addView(tvRecStatus);
-
-        btnRecordToggle = makePillButton("● Start Recording", 0xFF0284C7, 0xFFFFFFFF);
-        btnRecordToggle.setOnClickListener(v -> toggleSessionRecording());
-        sessionCard.addView(btnRecordToggle, lpMatchWrap(0, 0, 0, dp(10)));
-
-        savedLogsContainer = new LinearLayout(this);
-        savedLogsContainer.setOrientation(LinearLayout.VERTICAL);
-        sessionCard.addView(savedLogsContainer, lpMatchWrap(0, 0, 0, 0));
 
         refreshConfigButtons();
         updateRecorderUi();
@@ -1106,37 +1120,52 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     }
 
     private void toggleSessionRecording() {
-        if (!SessionRecorder.isRecording()) {
-            SessionRecorder.startRecording(Prefs.getTarget(this));
-            updateRecorderUi();
-            recHandler.removeCallbacks(recTicker);
-            recHandler.post(recTicker);
-            Toast.makeText(this, "Recording started", Toast.LENGTH_SHORT).show();
-        } else {
-            recHandler.removeCallbacks(recTicker);
-            SessionRecorder.SessionLog log = SessionRecorder.stopRecording(this);
-            updateRecorderUi();
-            rebuildSavedLogs();
-            if (log != null) {
-                showSessionSummaryDialog(log);
-            }
+        requestNotificationPermissionIfNeeded();
+        if (!LiveState.isRunning()) {
+            NetMonitorService.startService(this);
         }
+        NetMonitorService.sendAction(this, NetMonitorService.ACTION_RECORD_TOGGLE);
+    }
+
+    @Override
+    public void onRecordingChanged(boolean isRecording, SessionRecorder.SessionLog completedLog) {
+        runOnUiThread(() -> {
+            updateRecorderUi();
+            if (isRecording) {
+                recHandler.removeCallbacks(recTicker);
+                recHandler.post(recTicker);
+                Toast.makeText(this, "Recording started", Toast.LENGTH_SHORT).show();
+            } else {
+                recHandler.removeCallbacks(recTicker);
+                rebuildSavedLogs();
+                if (completedLog != null && !isFinishing() && !isDestroyed()) {
+                    showSessionSummaryDialog(completedLog);
+                }
+            }
+        });
     }
 
     private void updateRecorderUi() {
         if (btnRecordToggle == null || tvRecStatus == null) return;
         if (SessionRecorder.isRecording()) {
             long sec = Math.max(0L, (System.currentTimeMillis() - SessionRecorder.getStartTimeMs()) / 1000L);
-            tvRecStatus.setText("● REC " + SessionRecorder.formatDuration(sec)
-                    + " (" + SessionRecorder.getActiveSampleCount() + ")");
+            String dur = SessionRecorder.formatDuration(sec);
+            tvRecStatus.setText("● REC " + dur + " (" + SessionRecorder.getActiveSampleCount() + ")");
             tvRecStatus.setTextColor(0xFFF87171);
             btnRecordToggle.setText("■ Stop & Save Log");
             btnRecordToggle.setBackground(makeRoundedBg(0xFFDC2626, 0xFFF87171, dp(20)));
+            if (tvTopRecBadge != null) {
+                tvTopRecBadge.setText("● REC " + dur);
+                tvTopRecBadge.setVisibility(View.VISIBLE);
+            }
         } else {
             tvRecStatus.setText("Idle");
             tvRecStatus.setTextColor(0xFF94A3B8);
             btnRecordToggle.setText("● Start Recording");
             btnRecordToggle.setBackground(makeRoundedBg(0xFF0284C7, 0xFF38BDF8, dp(20)));
+            if (tvTopRecBadge != null) {
+                tvTopRecBadge.setVisibility(View.GONE);
+            }
         }
     }
 

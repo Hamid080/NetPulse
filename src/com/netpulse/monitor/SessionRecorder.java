@@ -97,7 +97,7 @@ public final class SessionRecorder {
     private static int realCount = 0;
     private static long jitterSum = 0;
     private static int jitterCount = 0;
-    private static long lossSum = 0;
+    private static int failedSamples = 0;
     private static int totalSamples = 0;
 
     private SessionRecorder() {}
@@ -114,7 +114,7 @@ public final class SessionRecorder {
         realCount = 0;
         jitterSum = 0;
         jitterCount = 0;
-        lossSum = 0;
+        failedSamples = 0;
         totalSamples = 0;
     }
 
@@ -122,6 +122,10 @@ public final class SessionRecorder {
         if (!recording || r == null) return;
         totalSamples++;
         scoreSum += r.qualityScore;
+        boolean failed = (!r.tcpSuccess) || (r.realAttempted && !r.realSuccess) || r.dnsPoisoned;
+        if (failed) {
+            failedSamples++;
+        }
         if (r.tcpSuccess && r.tcpMs > 0) {
             tcpSum += r.tcpMs;
             tcpCount++;
@@ -134,7 +138,7 @@ public final class SessionRecorder {
             jitterSum += r.jitterMs;
             jitterCount++;
         }
-        lossSum += r.lossPercent;
+        int recLossSoFar = (int) Math.round((failedSamples * 100.0) / totalSamples);
 
         if (activeRows.size() < MAX_SAMPLES_PER_LOG) {
             activeRows.add(new SampleRow(
@@ -143,7 +147,7 @@ public final class SessionRecorder {
                     r.tcpSuccess ? r.tcpMs : -1,
                     (r.realAttempted && r.realSuccess) ? r.realDelayMs : -1,
                     r.jitterMs,
-                    r.lossPercent,
+                    recLossSoFar,
                     r.transportLabel
             ));
         }
@@ -159,7 +163,7 @@ public final class SessionRecorder {
         int avgTcp = tcpCount > 0 ? (int) Math.round((double) tcpSum / tcpCount) : -1;
         int avgReal = realCount > 0 ? (int) Math.round((double) realSum / realCount) : -1;
         int avgJit = jitterCount > 0 ? (int) Math.round((double) jitterSum / jitterCount) : 0;
-        int avgLoss = totalSamples > 0 ? (int) Math.round((double) lossSum / totalSamples) : 0;
+        int avgLoss = totalSamples > 0 ? (int) Math.round((failedSamples * 100.0) / totalSamples) : 0;
 
         SessionLog log = new SessionLog(
                 String.valueOf(endMs),

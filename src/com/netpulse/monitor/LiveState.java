@@ -12,6 +12,7 @@ public final class LiveState {
     public interface Listener {
         void onStateUpdated(ProbeResult latest, List<ProbeResult> history, boolean running, boolean paused);
         default void onExitRequested() {}
+        default void onRecordingChanged(boolean isRecording, SessionRecorder.SessionLog completedLog) {}
     }
 
     private static final int MAX_HISTORY = 60;
@@ -147,6 +148,12 @@ public final class LiveState {
     public static void requestExit() {
         for (Listener l : listeners) {
             l.onExitRequested();
+        }
+    }
+
+    public static void notifyRecordingChanged(boolean isRecording, SessionRecorder.SessionLog completedLog) {
+        for (Listener l : listeners) {
+            l.onRecordingChanged(isRecording, completedLog);
         }
     }
 
