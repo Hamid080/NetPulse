@@ -508,8 +508,11 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         normalSettingsCard = makeCard();
         root.addView(normalSettingsCard, lpMatchWrap(0, 0, 0, dp(12)));
 
-        normalSettingsCard.addView(makeText("Show Speed in Notification (Total ↕)", 13, 0xFFE2E8F0, true),
-                lpMatchWrap(0, 0, 0, dp(8)));
+        normalSettingsCard.addView(makeText("Quick Settings", 14, 0xFF38BDF8, true),
+                lpMatchWrap(0, 0, 0, dp(10)));
+
+        normalSettingsCard.addView(makeText("Show Speed in Notification (Total ↕)", 12, 0xFF94A3B8, true),
+                lpMatchWrap(0, 0, 0, dp(6)));
 
         LinearLayout normSpdRow = new LinearLayout(this);
         normSpdRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -572,18 +575,26 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         savedLogsContainer.setOrientation(LinearLayout.VERTICAL);
         sessionCard.addView(savedLogsContainer, lpMatchWrap(0, 0, 0, 0));
 
-        // 5c. ADVANCED MODE TARGET, PROBE & NOTIFICATION SETTINGS CARD
-        LinearLayout cfgCard = makeCard();
-        proSettingsCard = cfgCard;
-        root.addView(cfgCard, lpMatchWrap(0, 0, 0, dp(12)));
+        // 5c. ADVANCED SETTINGS — GROUPED INTO 3 CLEAN CARDS
+        LinearLayout proGroup = new LinearLayout(this);
+        proGroup.setOrientation(LinearLayout.VERTICAL);
+        proSettingsCard = proGroup;
+        root.addView(proGroup, lpMatchWrap(0, 0, 0, 0));
 
-        cfgCard.addView(makeText("Target IP or Domain (:port optional)", 13, 0xFFE2E8F0, true),
-                lpMatchWrap(0, 0, 0, dp(8)));
+        // --- CARD 1: PROBING & TARGET ---
+        LinearLayout probeCard = makeCard();
+        proGroup.addView(probeCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        probeCard.addView(makeText("Probing & Target", 14, 0xFF38BDF8, true),
+                lpMatchWrap(0, 0, 0, dp(10)));
+
+        probeCard.addView(makeText("Target IP or Domain (:port optional)", 12, 0xFF94A3B8, true),
+                lpMatchWrap(0, 0, 0, dp(6)));
 
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        cfgCard.addView(inputRow, lpMatchWrap(0, 0, 0, dp(8)));
+        probeCard.addView(inputRow, lpMatchWrap(0, 0, 0, dp(8)));
 
         etTarget = new EditText(this);
         etTarget.setText(Prefs.getTarget(this));
@@ -606,14 +617,13 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         presetsContainer = new LinearLayout(this);
         presetsContainer.setOrientation(LinearLayout.HORIZONTAL);
         hsv.addView(presetsContainer);
-        cfgCard.addView(hsv, lpMatchWrap(0, 0, 0, dp(12)));
+        probeCard.addView(hsv, lpMatchWrap(0, 0, 0, dp(12)));
         rebuildPresetChips();
 
-        // Probe Mode
-        cfgCard.addView(makeText("Measurement Mode", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        probeCard.addView(makeText("Measurement Mode", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(modeRow, lpMatchWrap(0, 0, 0, dp(10)));
+        probeCard.addView(modeRow, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnModeFull = makeChoiceButton("TCPing + Real Delay (HTTPS)");
         btnModeFull.setOnClickListener(v -> {
@@ -632,11 +642,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         });
         modeRow.addView(btnModeTcp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Probe Interval
-        cfgCard.addView(makeText("Probe Interval", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        probeCard.addView(makeText("Steady Probe Interval", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout intRow = new LinearLayout(this);
         intRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(intRow, lpMatchWrap(0, 0, 0, dp(10)));
+        probeCard.addView(intRow, lpMatchWrap(0, 0, 0, 0));
         intervalButtons.clear();
         for (int i = 0; i < intervals.length; i++) {
             final int sec = intervals[i];
@@ -651,11 +660,17 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             intRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
 
-        // Status Bar Live Icon (Health % default)
-        cfgCard.addView(makeText("Status Bar Live Icon", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        // --- CARD 2: NOTIFICATION & DISPLAY ---
+        LinearLayout notifCard = makeCard();
+        proGroup.addView(notifCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        notifCard.addView(makeText("Notification & Display", 14, 0xFF38BDF8, true),
+                lpMatchWrap(0, 0, 0, dp(10)));
+
+        notifCard.addView(makeText("Status Bar Icon", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout iconRow = new LinearLayout(this);
         iconRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(iconRow, lpMatchWrap(0, 0, 0, dp(10)));
+        notifCard.addView(iconRow, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnIconScore = makeChoiceButton("Health %");
         btnIconScore.setOnClickListener(v -> setIconPref(Prefs.ICON_SCORE));
@@ -670,68 +685,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         iconRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         iconRow.addView(btnIconTcp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Notification Speed Mode (Total default / Separate / Off)
-        cfgCard.addView(makeText("Notification Speed Display", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
-        LinearLayout spdModeRow = new LinearLayout(this);
-        spdModeRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(spdModeRow, lpMatchWrap(0, 0, 0, dp(10)));
-
-        btnSpeedTotal = makeChoiceButton("Total ↕");
-        btnSpeedTotal.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_TOTAL));
-        btnSpeedSep = makeChoiceButton("Separate ↓↑");
-        btnSpeedSep.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_SEPARATE));
-        btnSpeedOff = makeChoiceButton("Off");
-        btnSpeedOff.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_OFF));
-
-        spdModeRow.addView(btnSpeedTotal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        spdModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-        spdModeRow.addView(btnSpeedSep, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
-        spdModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-        spdModeRow.addView(btnSpeedOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
-
-        // Notification Speed Averaging Window (Instant / 2s / 3s default)
-        cfgCard.addView(makeText("Notification Speed Normalization", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
-        LinearLayout spdAvgRow = new LinearLayout(this);
-        spdAvgRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(spdAvgRow, lpMatchWrap(0, 0, 0, dp(10)));
-
-        btnSpeedAvg1 = makeChoiceButton("Instant");
-        btnSpeedAvg1.setOnClickListener(v -> setNotifSpeedAvg(1));
-        btnSpeedAvg2 = makeChoiceButton("2s avg");
-        btnSpeedAvg2.setOnClickListener(v -> setNotifSpeedAvg(2));
-        btnSpeedAvg3 = makeChoiceButton("3s avg");
-        btnSpeedAvg3.setOnClickListener(v -> setNotifSpeedAvg(3));
-
-        spdAvgRow.addView(btnSpeedAvg1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-        spdAvgRow.addView(btnSpeedAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-        spdAvgRow.addView(btnSpeedAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // Notification Metrics Normalization (Instant / 2-probe avg default / 3-probe avg)
-        cfgCard.addView(makeText("Notification Metrics Normalization", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
-        LinearLayout metAvgRow = new LinearLayout(this);
-        metAvgRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(metAvgRow, lpMatchWrap(0, 0, 0, dp(10)));
-
-        btnMetricAvg1 = makeChoiceButton("Instant");
-        btnMetricAvg1.setOnClickListener(v -> setNotifMetricAvg(1));
-        btnMetricAvg2 = makeChoiceButton("2-probe avg");
-        btnMetricAvg2.setOnClickListener(v -> setNotifMetricAvg(2));
-        btnMetricAvg3 = makeChoiceButton("3-probe avg");
-        btnMetricAvg3.setOnClickListener(v -> setNotifMetricAvg(3));
-
-        metAvgRow.addView(btnMetricAvg1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        metAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-        metAvgRow.addView(btnMetricAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
-        metAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
-        metAvgRow.addView(btnMetricAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
-
-        // Pro Mode: Individual toggles for which metrics appear in notification line 2
-        cfgCard.addView(makeText("Notification Metrics Visible", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        notifCard.addView(makeText("Metrics Shown in Notification", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout proMetRow = new LinearLayout(this);
         proMetRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(proMetRow, lpMatchWrap(0, 0, 0, 0));
+        notifCard.addView(proMetRow, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnProShowTcp = makeChoiceButton("TCP");
         btnProShowTcp.setOnClickListener(v -> {
@@ -762,11 +719,71 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         proMetRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         proMetRow.addView(btnProShowLoss, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Pro Mode: Auto-Refresh on Network / VPN / Carrier Switch
-        cfgCard.addView(makeText("Auto-Refresh on Network / VPN Change", 12, 0xFF94A3B8, true), lpMatchWrap(0, dp(10), 0, dp(6)));
+        notifCard.addView(makeText("Metrics Averaging", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout metAvgRow = new LinearLayout(this);
+        metAvgRow.setOrientation(LinearLayout.HORIZONTAL);
+        notifCard.addView(metAvgRow, lpMatchWrap(0, 0, 0, dp(12)));
+
+        btnMetricAvg1 = makeChoiceButton("Instant");
+        btnMetricAvg1.setOnClickListener(v -> setNotifMetricAvg(1));
+        btnMetricAvg2 = makeChoiceButton("2-probe avg");
+        btnMetricAvg2.setOnClickListener(v -> setNotifMetricAvg(2));
+        btnMetricAvg3 = makeChoiceButton("3-probe avg");
+        btnMetricAvg3.setOnClickListener(v -> setNotifMetricAvg(3));
+
+        metAvgRow.addView(btnMetricAvg1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        metAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        metAvgRow.addView(btnMetricAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        metAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        metAvgRow.addView(btnMetricAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+
+        notifCard.addView(makeText("Speed Display", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout spdModeRow = new LinearLayout(this);
+        spdModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        notifCard.addView(spdModeRow, lpMatchWrap(0, 0, 0, dp(12)));
+
+        btnSpeedTotal = makeChoiceButton("Total ↕");
+        btnSpeedTotal.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_TOTAL));
+        btnSpeedSep = makeChoiceButton("Separate ↓↑");
+        btnSpeedSep.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_SEPARATE));
+        btnSpeedOff = makeChoiceButton("Off");
+        btnSpeedOff.setOnClickListener(v -> setNotifSpeedMode(Prefs.SPEED_OFF));
+
+        spdModeRow.addView(btnSpeedTotal, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spdModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        spdModeRow.addView(btnSpeedSep, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        spdModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        spdModeRow.addView(btnSpeedOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
+
+        notifCard.addView(makeText("Speed Averaging", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout spdAvgRow = new LinearLayout(this);
+        spdAvgRow.setOrientation(LinearLayout.HORIZONTAL);
+        notifCard.addView(spdAvgRow, lpMatchWrap(0, 0, 0, 0));
+
+        btnSpeedAvg1 = makeChoiceButton("Instant");
+        btnSpeedAvg1.setOnClickListener(v -> setNotifSpeedAvg(1));
+        btnSpeedAvg2 = makeChoiceButton("2s avg");
+        btnSpeedAvg2.setOnClickListener(v -> setNotifSpeedAvg(2));
+        btnSpeedAvg3 = makeChoiceButton("3s avg");
+        btnSpeedAvg3.setOnClickListener(v -> setNotifSpeedAvg(3));
+
+        spdAvgRow.addView(btnSpeedAvg1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        spdAvgRow.addView(btnSpeedAvg2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        spdAvgRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        spdAvgRow.addView(btnSpeedAvg3, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // --- CARD 3: BEHAVIOR & BATTERY ---
+        LinearLayout behavCard = makeCard();
+        proGroup.addView(behavCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        behavCard.addView(makeText("Behavior & Battery", 14, 0xFF38BDF8, true),
+                lpMatchWrap(0, 0, 0, dp(10)));
+
+        behavCard.addView(makeText("Auto-Refresh on Network / VPN Change", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout autoRefRow = new LinearLayout(this);
         autoRefRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(autoRefRow, lpMatchWrap(0, 0, 0, dp(10)));
+        behavCard.addView(autoRefRow, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnAutoRefreshOn = makeChoiceButton("On");
         btnAutoRefreshOn.setOnClickListener(v -> {
@@ -783,11 +800,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         autoRefRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         autoRefRow.addView(btnAutoRefreshOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Advanced Mode: Screen-Off Probing Policy
-        cfgCard.addView(makeText("Screen-Off Probing", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        behavCard.addView(makeText("Screen-Off Probing", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout proScreenRow = new LinearLayout(this);
         proScreenRow.setOrientation(LinearLayout.HORIZONTAL);
-        cfgCard.addView(proScreenRow, lpMatchWrap(0, 0, 0, dp(12)));
+        behavCard.addView(proScreenRow, lpMatchWrap(0, 0, 0, dp(14)));
 
         btnProScreenKeep = makeChoiceButton("Keep");
         btnProScreenKeep.setOnClickListener(v -> {
@@ -820,7 +836,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         Button btnResetPro = makePillButton("↺ Reset to Defaults", 0xFF1E293B, 0xFFF87171);
         btnResetPro.setOnClickListener(v -> confirmResetDefaults());
-        cfgCard.addView(btnResetPro, lpMatchWrap(0, 0, 0, 0));
+        behavCard.addView(btnResetPro, lpMatchWrap(0, 0, 0, 0));
 
         refreshConfigButtons();
         updateRecorderUi();
