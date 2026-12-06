@@ -70,6 +70,13 @@ public final class NetMonitorService extends Service {
     private ConnectivityManager.NetworkCallback netCallback;
     private BroadcastReceiver screenReceiver;
     private volatile String lastNetSignature = null;
+    private volatile String cachedTransport = "Unknown";
+
+    // Cached PendingIntents (avoid repeated Binder allocations on every notification build)
+    private PendingIntent cachedContentPi;
+    private PendingIntent cachedRecordPi;
+    private PendingIntent cachedRefreshPi;
+    private PendingIntent cachedPausePi;
 
     // Icon cache & notification rate-limit/dedup (prevents MIUI/Android 13 notify drops)
     private String lastIconKey = "";
@@ -120,6 +127,7 @@ public final class NetMonitorService extends Service {
     public void onCreate() {
         super.onCreate();
         createChannel();
+        initPendingIntents();
         scheduler = Executors.newScheduledThreadPool(2);
         probePool = Executors.newFixedThreadPool(6);
 
@@ -129,8 +137,29 @@ public final class NetMonitorService extends Service {
         } catch (Throwable ignored) {
             screenOn = true;
         }
+        cachedTransport = NetworkProber.detectTransport(this);
+        LiveState.setUiListenersChangedCallback(this::syncSpeedLoop);
         registerScreenReceiver();
         registerNetworkCallback();
+    }
+
+    private void initPendingIntents() {
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        cachedContentPi = PendingIntent.getActivity(
+                this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        cachedRecordPi = PendingIntent.getService(
+                this, 4,
+                new Intent(this, NetMonitorService.class).setAction(ACTION_RECORD_TOGGLE),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        cachedRefreshPi = PendingIntent.getService(
+                this, 1,
+                new Intent(this, NetMonitorService.class).setAction(ACTION_PROBE_NOW),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        cachedPausePi = PendingIntent.getService(
+                this, 2,
+                new Intent(this, NetMonitorService.class).setAction(ACTION_PAUSE_TOGGLE),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     @Override
@@ -151,6 +180,7 @@ public final class NetMonitorService extends Service {
         ensureForeground();
 
         if (ACTION_UPDATE_ICON.equals(action)) {
+            syncSpeedLoop();
             updateNotification(LiveState.getLatest(), true);
             return START_STICKY;
         }
@@ -160,7 +190,7 @@ public final class NetMonitorService extends Service {
                 if (paused) {
                     paused = false;
                     LiveState.setStatus(true, false);
-                    startSpeedLoop();
+                    syncSpeedLoop();
                 }
                 SessionRecorder.startRecording(Prefs.getTarget(this));
                 LiveState.notifyRecordingChanged(true, null);
@@ -178,13 +208,14 @@ public final class NetMonitorService extends Service {
             paused = !paused;
             if (paused) {
                 cancelProbeSchedule();
+                stopSpeedLoop();
                 prober.resetWindow();
                 LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
                 LiveState.setStatus(true, true);
                 updateNotification(LiveState.getLatest(), true);
             } else {
                 LiveState.setStatus(true, false);
-                startSpeedLoop();
+                syncSpeedLoop();
                 startWarmupCycle();
             }
             return START_STICKY;
@@ -194,7 +225,7 @@ public final class NetMonitorService extends Service {
             paused = false;
             Prefs.setRunning(this, true);
             LiveState.setStatus(true, false);
-            startSpeedLoop();
+            syncSpeedLoop();
             startWarmupCycle();
             return START_STICKY;
         }
@@ -204,7 +235,7 @@ public final class NetMonitorService extends Service {
         Prefs.setRunning(this, true);
         LiveState.setStatus(true, false);
 
-        startSpeedLoop();
+        syncSpeedLoop();
         startWarmupCycle();
         return START_STICKY;
     }
@@ -248,6 +279,7 @@ public final class NetMonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        LiveState.setUiListenersChangedCallback(null);
         unregisterNetworkCallback();
         unregisterScreenReceiver();
         stopAllTasks();
@@ -351,6 +383,8 @@ public final class NetMonitorService extends Service {
         }
         currentRxBps = 0L;
         currentTxBps = 0L;
+        cachedTransport = "No Network";
+        prober.clearDnsCache();
         LiveState.setNoNetwork(true);
         updateNotification(LiveState.getLatest(), true);
     }
@@ -358,6 +392,7 @@ public final class NetMonitorService extends Service {
     private String buildNetSignature(Network net) {
         String netId = net != null ? net.toString() : "none";
         String transport = NetworkProber.detectTransport(this);
+        cachedTransport = transport;
         return netId + "|" + transport;
     }
 
@@ -417,7 +452,7 @@ public final class NetMonitorService extends Service {
                 startSteadyLoop(gen, getActiveSteadyIntervalSec());
                 return;
             }
-            startSpeedLoop();
+            syncSpeedLoop();
             startWarmupCycle();
         }, 1500L, TimeUnit.MILLISECONDS);
     }
@@ -454,9 +489,10 @@ public final class NetMonitorService extends Service {
             return;
         }
         noNetworkStandby = false;
+        cachedTransport = NetworkProber.detectTransport(this);
         LiveState.setNoNetwork(false);
 
-        startSpeedLoop();
+        syncSpeedLoop();
         String policy = Prefs.getEffectiveScreenOffMode(this);
         if (screenOffPaused || needsRefreshOnScreenOn) {
             screenOffPaused = false;
@@ -482,6 +518,26 @@ public final class NetMonitorService extends Service {
         return Prefs.getIntervalSec(this);
     }
 
+    private boolean needsSpeedLoop() {
+        return screenOn
+                && !paused
+                && !noNetworkStandby
+                && LiveState.isRunning()
+                && (LiveState.hasUiListeners() || Prefs.isSpeedEnabled(this));
+    }
+
+    private synchronized void syncSpeedLoop() {
+        if (needsSpeedLoop()) {
+            startSpeedLoop();
+        } else {
+            stopSpeedLoop();
+            currentRxBps = 0L;
+            currentTxBps = 0L;
+            lastRxBytes = -1;
+            lastTxBytes = -1;
+        }
+    }
+
     private synchronized void stopSpeedLoop() {
         if (speedTask != null) {
             speedTask.cancel(true);
@@ -494,7 +550,9 @@ public final class NetMonitorService extends Service {
         return null;
     }
 
-    private void startSpeedLoop() {
+    private synchronized void startSpeedLoop() {
+        if (!needsSpeedLoop()) return;
+        if (scheduler == null || scheduler.isShutdown()) return;
         if (speedTask != null && !speedTask.isCancelled()) return;
         lastRxBytes = TrafficStats.getTotalRxBytes();
         lastTxBytes = TrafficStats.getTotalTxBytes();
@@ -504,20 +562,8 @@ public final class NetMonitorService extends Service {
 
         speedTask = scheduler.scheduleAtFixedRate(() -> {
             try {
-                if (noNetworkStandby || !hasActiveInternetNetwork()) {
-                    currentRxBps = 0L;
-                    currentTxBps = 0L;
-                    if (!noNetworkStandby && !paused && LiveState.isRunning()) {
-                        enterNoNetworkStandby();
-                    }
-                    return;
-                }
-                // Save battery in background when notification speed is Off and UI is closed
-                if (!LiveState.hasUiListeners() && !Prefs.isSpeedEnabled(this)) {
-                    currentRxBps = 0L;
-                    currentTxBps = 0L;
-                    lastRxBytes = -1;
-                    lastTxBytes = -1;
+                if (!needsSpeedLoop()) {
+                    syncSpeedLoop();
                     return;
                 }
 
@@ -549,12 +595,17 @@ public final class NetMonitorService extends Service {
                     rxSum += rxWindow[pos];
                     txSum += txWindow[pos];
                 }
+                long prevRx = currentRxBps;
+                long prevTx = currentTxBps;
                 currentRxBps = wantN > 0 ? (rxSum / wantN) : 0;
                 currentTxBps = wantN > 0 ? (txSum / wantN) : 0;
 
-                String transport = NetworkProber.detectTransport(this);
-                LiveState.updateSpeedOnly(currentRxBps, currentTxBps, transport);
-                updateNotification(LiveState.getLatest(), false);
+                if (LiveState.hasUiListeners()) {
+                    LiveState.updateSpeedOnly(currentRxBps, currentTxBps, cachedTransport);
+                }
+                if (Prefs.isSpeedEnabled(this) && (currentRxBps != prevRx || currentTxBps != prevTx || speedSamples <= 1)) {
+                    updateNotification(LiveState.getLatest(), false);
+                }
             } catch (Throwable ignored) {}
         }, 1, 1, TimeUnit.SECONDS);
     }
@@ -741,7 +792,7 @@ public final class NetMonitorService extends Service {
             }
             String target = Prefs.getTarget(this);
             String mode = Prefs.getMode(this);
-            ProbeResult res = prober.probe(this, target, mode, currentRxBps, currentTxBps, fastBurst, gen);
+            ProbeResult res = prober.probe(this, target, mode, currentRxBps, currentTxBps, fastBurst, gen, cachedTransport);
             if (res == null || paused || noNetworkStandby || prober.getGeneration() != gen) return;
             LiveState.pushProbe(res);
             SessionRecorder.recordSample(res);
@@ -811,25 +862,13 @@ public final class NetMonitorService extends Service {
     }
 
     private Notification buildNotification(ProbeResult res) {
-        Intent openIntent = new Intent(this, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent contentPi = PendingIntent.getActivity(
-                this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
-        PendingIntent recordPi = PendingIntent.getService(
-                this, 4,
-                new Intent(this, NetMonitorService.class).setAction(ACTION_RECORD_TOGGLE),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
-        PendingIntent refreshPi = PendingIntent.getService(
-                this, 1,
-                new Intent(this, NetMonitorService.class).setAction(ACTION_PROBE_NOW),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
-        PendingIntent pausePi = PendingIntent.getService(
-                this, 2,
-                new Intent(this, NetMonitorService.class).setAction(ACTION_PAUSE_TOGGLE),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (cachedContentPi == null) {
+            initPendingIntents();
+        }
+        PendingIntent contentPi = cachedContentPi;
+        PendingIntent recordPi = cachedRecordPi;
+        PendingIntent refreshPi = cachedRefreshPi;
+        PendingIntent pausePi = cachedPausePi;
 
         boolean isPro = Prefs.isProMode(this);
         boolean isRec = SessionRecorder.isRecording();

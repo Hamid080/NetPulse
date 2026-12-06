@@ -26,8 +26,13 @@ public final class LiveState {
     private static volatile int calcSecondsLeft = 0;
     private static final List<ProbeResult> history = new ArrayList<>();
     private static final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+    private static volatile Runnable uiListenersChangedCallback = null;
 
     private LiveState() {}
+
+    public static void setUiListenersChangedCallback(Runnable cb) {
+        uiListenersChangedCallback = cb;
+    }
 
     public static synchronized void pushProbe(ProbeResult result) {
         ProbeResult toStore = result;
@@ -137,12 +142,26 @@ public final class LiveState {
     }
 
     public static void addListener(Listener l) {
+        boolean wasEmpty = listeners.isEmpty();
         listeners.addIfAbsent(l);
         l.onStateUpdated(latest, getHistorySnapshot(), running, paused);
+        if (wasEmpty && !listeners.isEmpty()) {
+            Runnable cb = uiListenersChangedCallback;
+            if (cb != null) {
+                try { cb.run(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     public static void removeListener(Listener l) {
+        boolean wasNonEmpty = !listeners.isEmpty();
         listeners.remove(l);
+        if (wasNonEmpty && listeners.isEmpty()) {
+            Runnable cb = uiListenersChangedCallback;
+            if (cb != null) {
+                try { cb.run(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     public static void requestExit() {

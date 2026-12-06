@@ -213,16 +213,16 @@ public final class Prefs {
     }
 
     public static String getScreenOffMode(Context ctx) {
-        String v = sp(ctx).getString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_30S);
-        if (SCREEN_OFF_KEEP.equals(v) || SCREEN_OFF_60S.equals(v) || SCREEN_OFF_OFF.equals(v)) {
+        String v = sp(ctx).getString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_OFF);
+        if (SCREEN_OFF_KEEP.equals(v) || SCREEN_OFF_30S.equals(v) || SCREEN_OFF_60S.equals(v) || SCREEN_OFF_OFF.equals(v)) {
             return v;
         }
-        return SCREEN_OFF_30S;
+        return SCREEN_OFF_OFF;
     }
 
     public static void setScreenOffMode(Context ctx, String mode) {
-        String clean = (SCREEN_OFF_KEEP.equals(mode) || SCREEN_OFF_60S.equals(mode) || SCREEN_OFF_OFF.equals(mode))
-                ? mode : SCREEN_OFF_30S;
+        String clean = (SCREEN_OFF_KEEP.equals(mode) || SCREEN_OFF_30S.equals(mode) || SCREEN_OFF_60S.equals(mode) || SCREEN_OFF_OFF.equals(mode))
+                ? mode : SCREEN_OFF_OFF;
         sp(ctx).edit().putString(KEY_PRO_SCREEN_OFF_MODE, clean).apply();
     }
 
@@ -246,7 +246,7 @@ public final class Prefs {
                 .putBoolean(KEY_PRO_SHOW_JITTER, true)
                 .putBoolean(KEY_PRO_SHOW_LOSS, true)
                 .putBoolean(KEY_AUTO_REFRESH_NET, true)
-                .putString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_30S)
+                .putString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_OFF)
                 .apply();
     }
 

@@ -10,8 +10,8 @@ Built specifically for unstable, throttled, DPI-filtered, or VPN-routed connecti
 
 Standard ping apps often report `20 ms / Good` even when international HTTPS traffic is throttled, dropped by DPI, or DNS-poisoned. NetPulse probes the full real path on every cycle:
 
-- **Fresh TCPing**: Measures `SYN → SYN-ACK` on a brand-new socket (no connection pooling).
-- **Fresh Real Delay (RD)**: Opens a fresh `SSLSocket` (`TCP + TLS handshake + HTTP HEAD TTFB`) to catch DPI stalls and international throttling.
+- **Single-Socket Fresh TCPing & Real Delay (RD)**: Measures `SYN → SYN-ACK` (`TCPing`), then immediately upgrades the **same fresh socket** to `SSLSocket` (`TLS handshake + HTTP HEAD TTFB`) for `Real Delay` — catching DPI stalls and international throttling with **50% fewer TCP handshakes and radio wakeups**.
+- **Battery-First Architecture**: Short 2-minute DNS cache (auto-cleared on network change or failure), event-driven transport caching via `NetworkCallback`, zero background 1-second timer wakeups when Speed is `Off`, and **Screen-Off Probing defaulted to `Off`**.
 - **DNS Sinkhole & Intranet Detection**: Flags poisoned DNS responses (e.g. `10.10.34.x`, `0.0.0.0`, `127.0.0.1`) and TCP-open / HTTPS-blocked intranet states.
 - **Log-Logistic Health Score (`0%` – `100%`)**:
   - `0%` (`OFFLINE`) is reserved strictly for literal offline / 100% probe loss.
@@ -42,13 +42,13 @@ On first launch, NetPulse lets you choose **Normal** or **Advanced** mode (switc
 ### Normal Mode
 - **Mellow 1-line notification**: Health `%` + optional **Total `↕` speed** (`On` / `Off`), no action buttons.
 - **Collapsible Speed Burst & Exit IP card** (tap to expand).
-- **Quick Settings**: Show Speed (`On` / `Off`), Screen-Off Probing (`30s` default / `Off`), and Reset to Defaults.
+- **Quick Settings**: Show Speed (`On` / `Off`), Screen-Off Probing (`30s` / `Off` default), and Reset to Defaults.
 
 ### Advanced Mode
-Organized into 3 clean settings cards:
+Organized into 3 clean collapsible settings cards (collapsed by default):
 1. **Probing & Target**: Custom IP/domain + presets (`cp.cloudflare.com:443`, `www.gstatic.com:443`, `am.i.mullvad.net:443`, `1.1.1.1:443`, `8.8.8.8:443`, `github.com:443`), Measurement Mode (`HTTPS` / `TCPing Only`), Steady Probe Interval (`2s`, `3s`, `5s`, `10s` default, `15s`).
 2. **Notification & Display**: Status Bar Icon (`Health %` / `RD ms` / `TCP ms`), Metrics Shown (`TCP / RD / Jitter / Loss`), Metrics Averaging (`Instant` / `2-probe` / `3-probe`), Speed Display (`Total ↕` / `Separate ↓↑` / `Off` — always in `KB/s` & `MB/s`, never bits), Speed Averaging (`Instant` / `2s` / `3s`), plus notification actions **`Record | Refresh | Pause`**.
-3. **Behavior & Battery**: Auto-Refresh on Network / VPN Change (`On` / `Off`), Screen-Off Probing (`Keep` / `30s` default / `1 min` / `Off`), and Reset to Defaults.
+3. **Behavior & Battery**: Auto-Refresh on Network / VPN Change (`On` / `Off`), Screen-Off Probing (`Keep` / `30s` / `1 min` / `Off` default), and Reset to Defaults.
 
 ---
 

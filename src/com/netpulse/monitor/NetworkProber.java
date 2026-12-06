@@ -4,6 +4,7 @@ import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.SystemClock;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -32,6 +33,7 @@ public final class NetworkProber {
     private static final int BURST_TCP_TIMEOUT_MS = 1500;
     private static final int BURST_REAL_TIMEOUT_MS = 2200;
     private static final int WINDOW_SIZE = 20;
+    private static final long DNS_CACHE_TTL_MS = 120_000L;
 
     private static final Pattern IPV4_PATTERN = Pattern.compile(
             "^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$"
@@ -77,12 +79,28 @@ public final class NetworkProber {
     private String lastTargetKey = "";
     private long generation = 0;
 
+    // Short DNS cache (cleared on network switch, target change, reset, or probe failure)
+    private String cachedDnsHost = null;
+    private InetAddress cachedDnsAddr = null;
+    private long cachedDnsAtMs = 0L;
+
     public synchronized long resetWindow() {
         window.clear();
         recentJitters.clear();
         recentScores.clear();
+        clearDnsCacheLocked();
         generation++;
         return generation;
+    }
+
+    public synchronized void clearDnsCache() {
+        clearDnsCacheLocked();
+    }
+
+    private void clearDnsCacheLocked() {
+        cachedDnsHost = null;
+        cachedDnsAddr = null;
+        cachedDnsAtMs = 0L;
     }
 
     public synchronized long getGeneration() {
@@ -203,128 +221,144 @@ public final class NetworkProber {
     }
 
     public ProbeResult probe(Context ctx, String targetInput, String mode, long rxBps, long txBps) {
-        return probe(ctx, targetInput, mode, rxBps, txBps, false, getGeneration());
+        return probe(ctx, targetInput, mode, rxBps, txBps, false, getGeneration(), null);
     }
 
     public ProbeResult probe(Context ctx, String targetInput, String mode, long rxBps, long txBps, boolean fastBurst, long expectedGen) {
+        return probe(ctx, targetInput, mode, rxBps, txBps, fastBurst, expectedGen, null);
+    }
+
+    public ProbeResult probe(Context ctx, String targetInput, String mode, long rxBps, long txBps, boolean fastBurst, long expectedGen, String transportOverride) {
         ParsedTarget target = parseTarget(targetInput);
         String key = target.display() + "|" + mode;
+        InetAddress cachedAddr = null;
         synchronized (this) {
             if (expectedGen != generation) return null;
             if (!key.equals(lastTargetKey)) {
                 window.clear();
                 recentJitters.clear();
                 recentScores.clear();
+                clearDnsCacheLocked();
                 lastTargetKey = key;
+            }
+            if (!target.isIpLiteral && target.host.equals(cachedDnsHost) && cachedDnsAddr != null
+                    && (SystemClock.elapsedRealtime() - cachedDnsAtMs) < DNS_CACHE_TTL_MS) {
+                cachedAddr = cachedDnsAddr;
             }
         }
 
         int tcpTimeout = fastBurst ? BURST_TCP_TIMEOUT_MS : TCP_TIMEOUT_MS;
         int realTimeout = fastBurst ? BURST_REAL_TIMEOUT_MS : REAL_TIMEOUT_MS;
 
-        String transport = detectTransport(ctx);
+        String transport = (transportOverride != null && !transportOverride.isEmpty())
+                ? transportOverride
+                : detectTransport(ctx);
         boolean doReal = Prefs.MODE_FULL_HTTPS.equals(mode);
 
-        // 1. DNS Resolution
+        // 1. DNS Resolution (with short 2-min cache to reduce netd/radio wakeups)
         int dnsMs = -1;
         String resolvedIp = "";
-        InetAddress addr = null;
+        InetAddress addr = cachedAddr;
         String errorDetail = "";
 
-        try {
-            long t0 = System.nanoTime();
-            addr = InetAddress.getByName(target.host);
-            long t1 = System.nanoTime();
+        if (addr != null) {
             resolvedIp = addr.getHostAddress();
-            dnsMs = target.isIpLiteral ? 0 : (int) Math.max(1, (t1 - t0) / 1_000_000L);
-        } catch (Exception e) {
-            errorDetail = "DNS failed: " + shortMsg(e);
+            dnsMs = 0;
+        } else {
+            try {
+                long t0 = System.nanoTime();
+                addr = InetAddress.getByName(target.host);
+                long t1 = System.nanoTime();
+                resolvedIp = addr.getHostAddress();
+                dnsMs = target.isIpLiteral ? 0 : (int) Math.max(1, (t1 - t0) / 1_000_000L);
+                if (!target.isIpLiteral && !isIranPoisonedIp(resolvedIp, false)) {
+                    synchronized (this) {
+                        if (expectedGen == generation) {
+                            cachedDnsHost = target.host;
+                            cachedDnsAddr = addr;
+                            cachedDnsAtMs = SystemClock.elapsedRealtime();
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                errorDetail = "DNS failed: " + shortMsg(e);
+            }
         }
 
         boolean dnsPoisoned = isIranPoisonedIp(resolvedIp, target.isIpLiteral);
 
-        // 2. TCPing (real TCP SYN -> SYN-ACK handshake)
+        // 2 & 3. Single-Socket TCPing + Real Delay (1 TCP handshake instead of 2 = 50% less radio work)
         boolean tcpOk = false;
         int tcpMs = -1;
+        boolean realOk = false;
+        int realMs = -1;
+        int httpStatus = 0;
+
         if (addr != null && !dnsPoisoned) {
-            Socket sock = null;
+            Socket raw = null;
+            SSLSocket ssl = null;
             try {
-                sock = new Socket();
-                sock.setTcpNoDelay(true);
+                raw = new Socket();
+                raw.setTcpNoDelay(true);
                 long t0 = System.nanoTime();
-                sock.connect(new InetSocketAddress(addr, target.port), tcpTimeout);
-                long t1 = System.nanoTime();
-                tcpMs = (int) Math.max(1, (t1 - t0) / 1_000_000L);
+                raw.connect(new InetSocketAddress(addr, target.port), tcpTimeout);
+                long tTcp = System.nanoTime();
+                tcpMs = (int) Math.max(1, (tTcp - t0) / 1_000_000L);
                 tcpOk = true;
+
+                if (doReal) {
+                    raw.setSoTimeout(realTimeout);
+                    Socket activeSock = raw;
+                    if (target.useTls) {
+                        SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+                        ssl = (SSLSocket) factory.createSocket(raw, target.host, target.port, true);
+                        ssl.setSoTimeout(realTimeout);
+                        if (!target.isIpLiteral) {
+                            try {
+                                SSLParameters params = ssl.getSSLParameters();
+                                params.setServerNames(Collections.singletonList(new SNIHostName(target.host)));
+                                ssl.setSSLParameters(params);
+                            } catch (Exception ignored) {}
+                        }
+                        ssl.startHandshake();
+                        activeSock = ssl;
+                    }
+
+                    OutputStream out = activeSock.getOutputStream();
+                    String req = "HEAD " + target.path + " HTTP/1.1\r\n"
+                            + "Host: " + target.host + "\r\n"
+                            + "User-Agent: NetPulse/1.0\r\n"
+                            + "Connection: close\r\n\r\n";
+                    out.write(req.getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+
+                    BufferedReader br = new BufferedReader(new InputStreamReader(activeSock.getInputStream(), StandardCharsets.US_ASCII));
+                    String statusLine = br.readLine();
+                    long tReal = System.nanoTime();
+
+                    if (statusLine != null && statusLine.startsWith("HTTP/")) {
+                        realMs = (int) Math.max(1, (tReal - t0) / 1_000_000L);
+                        httpStatus = parseHttpStatus(statusLine);
+                        // Any valid HTTP status from the real remote server proves TLS+HTTP passed through
+                        realOk = httpStatus >= 100 && httpStatus < 600;
+                    } else {
+                        errorDetail = "Empty HTTP response (possible DPI reset)";
+                    }
+                }
             } catch (Exception e) {
-                errorDetail = "TCPing: " + shortMsg(e);
+                errorDetail = (tcpOk ? "RealDelay: " : "TCPing: ") + shortMsg(e);
             } finally {
-                closeQuietly(sock);
+                closeQuietly(ssl);
+                closeQuietly(raw);
             }
         } else if (dnsPoisoned) {
             errorDetail = "DNS poisoned (" + resolvedIp + ")";
         }
 
-        // 3. Real Delay (fresh TCP + TLS handshake + HTTP TTFB)
-        boolean realOk = false;
-        int realMs = -1;
-        int httpStatus = 0;
-
-        if (doReal && addr != null && !dnsPoisoned) {
-            Socket raw = null;
-            SSLSocket ssl = null;
-            try {
-                long t0 = System.nanoTime();
-                raw = new Socket();
-                raw.setTcpNoDelay(true);
-                raw.setSoTimeout(realTimeout);
-                raw.connect(new InetSocketAddress(addr, target.port), tcpTimeout);
-
-                Socket activeSock = raw;
-                if (target.useTls) {
-                    SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                    ssl = (SSLSocket) factory.createSocket(raw, target.host, target.port, true);
-                    ssl.setSoTimeout(realTimeout);
-                    if (!target.isIpLiteral) {
-                        try {
-                            SSLParameters params = ssl.getSSLParameters();
-                            params.setServerNames(Collections.singletonList(new SNIHostName(target.host)));
-                            ssl.setSSLParameters(params);
-                        } catch (Exception ignored) {}
-                    }
-                    ssl.startHandshake();
-                    activeSock = ssl;
-                }
-
-                OutputStream out = activeSock.getOutputStream();
-                String req = "HEAD " + target.path + " HTTP/1.1\r\n"
-                        + "Host: " + target.host + "\r\n"
-                        + "User-Agent: NetPulse/1.0\r\n"
-                        + "Connection: close\r\n\r\n";
-                out.write(req.getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-
-                BufferedReader br = new BufferedReader(new InputStreamReader(activeSock.getInputStream(), StandardCharsets.US_ASCII));
-                String statusLine = br.readLine();
-                long t1 = System.nanoTime();
-
-                if (statusLine != null && statusLine.startsWith("HTTP/")) {
-                    realMs = (int) Math.max(1, (t1 - t0) / 1_000_000L);
-                    httpStatus = parseHttpStatus(statusLine);
-                    // Any valid HTTP status from the real remote server proves TLS+HTTP passed through
-                    realOk = httpStatus >= 100 && httpStatus < 600;
-                } else {
-                    errorDetail = "Empty HTTP response (possible DPI reset)";
-                }
-            } catch (Exception e) {
-                errorDetail = "RealDelay: " + shortMsg(e);
-            } finally {
-                closeQuietly(ssl);
-                closeQuietly(raw);
-            }
-        }
-
         boolean overallSuccess = doReal ? (tcpOk && realOk && !dnsPoisoned) : (tcpOk && !dnsPoisoned);
+        if (!overallSuccess) {
+            clearDnsCache();
+        }
 
         // Update rolling window and compute stats
         int jitterMs;
