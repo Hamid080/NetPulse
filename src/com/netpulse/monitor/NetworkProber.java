@@ -783,6 +783,102 @@ public final class NetworkProber {
         }
     }
 
+    public static final class TargetCheckResult {
+        public final String label;
+        public final String targetDisplay;
+        public final boolean ok;
+        public final int tcpMs;
+        public final int realMs;
+        public final String error;
+
+        public TargetCheckResult(String label, String targetDisplay, boolean ok, int tcpMs, int realMs, String error) {
+            this.label = label;
+            this.targetDisplay = targetDisplay;
+            this.ok = ok;
+            this.tcpMs = tcpMs;
+            this.realMs = realMs;
+            this.error = error != null ? error : "";
+        }
+    }
+
+    /** Standalone single-socket HTTPS probe for multi-target comparison (does not touch live rolling window). */
+    public static TargetCheckResult quickProbeTarget(String label, String targetInput) {
+        ParsedTarget target = parseTarget(targetInput);
+        int tcpMs = -1;
+        int realMs = -1;
+        boolean tcpOk = false;
+        boolean realOk = false;
+        String err = "";
+
+        InetAddress addr = null;
+        String resolvedIp = "";
+        try {
+            addr = InetAddress.getByName(target.host);
+            resolvedIp = addr.getHostAddress();
+        } catch (Exception e) {
+            return new TargetCheckResult(label, target.display(), false, -1, -1, "DNS: " + shortMsg(e));
+        }
+
+        if (isIranPoisonedIp(resolvedIp, target.isIpLiteral)) {
+            return new TargetCheckResult(label, target.display(), false, -1, -1, "DNS poisoned (" + resolvedIp + ")");
+        }
+
+        Socket raw = null;
+        SSLSocket ssl = null;
+        try {
+            raw = new Socket();
+            raw.setTcpNoDelay(true);
+            long t0 = System.nanoTime();
+            raw.connect(new InetSocketAddress(addr, target.port), TCP_TIMEOUT_MS);
+            long tTcp = System.nanoTime();
+            tcpMs = (int) Math.max(1, (tTcp - t0) / 1_000_000L);
+            tcpOk = true;
+
+            raw.setSoTimeout(REAL_TIMEOUT_MS);
+            Socket activeSock = raw;
+            if (target.useTls) {
+                SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+                ssl = (SSLSocket) factory.createSocket(raw, target.host, target.port, true);
+                ssl.setSoTimeout(REAL_TIMEOUT_MS);
+                if (!target.isIpLiteral) {
+                    try {
+                        SSLParameters params = ssl.getSSLParameters();
+                        params.setServerNames(Collections.singletonList(new SNIHostName(target.host)));
+                        ssl.setSSLParameters(params);
+                    } catch (Exception ignored) {}
+                }
+                ssl.startHandshake();
+                activeSock = ssl;
+            }
+
+            OutputStream out = activeSock.getOutputStream();
+            String req = "HEAD " + target.path + " HTTP/1.1\r\n"
+                    + "Host: " + target.host + "\r\n"
+                    + "User-Agent: NetPulse/1.0\r\n"
+                    + "Connection: close\r\n\r\n";
+            out.write(req.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+
+            BufferedReader br = new BufferedReader(new InputStreamReader(activeSock.getInputStream(), StandardCharsets.US_ASCII));
+            String statusLine = br.readLine();
+            long tReal = System.nanoTime();
+            if (statusLine != null && statusLine.startsWith("HTTP/")) {
+                realMs = (int) Math.max(1, (tReal - t0) / 1_000_000L);
+                int status = parseHttpStatus(statusLine);
+                realOk = status >= 100 && status < 600;
+            } else {
+                err = "DPI / empty HTTP";
+            }
+        } catch (Exception e) {
+            err = (tcpOk ? "TLS/HTTP: " : "TCP: ") + shortMsg(e);
+        } finally {
+            closeQuietly(ssl);
+            closeQuietly(raw);
+        }
+
+        return new TargetCheckResult(label, target.display(), tcpOk && realOk, tcpMs, realMs, err);
+    }
+
     private static String shortMsg(Exception e) {
         String m = e.getMessage();
         if (m == null || m.isEmpty()) return e.getClass().getSimpleName();

@@ -19,6 +19,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -52,6 +53,7 @@ public final class SessionRecorder {
 
     public static final class SessionLog {
         public final String id;
+        public final String label;
         public final long startTimeMs;
         public final long endTimeMs;
         public final long durationSec;
@@ -60,16 +62,25 @@ public final class SessionRecorder {
         public final int sampleCount;
         public final int avgScore;
         public final int avgTcpMs;
+        public final int minTcpMs;
+        public final int p95TcpMs;
+        public final int maxTcpMs;
         public final int avgRealMs;
+        public final int minRealMs;
+        public final int p95RealMs;
+        public final int maxRealMs;
         public final int avgJitterMs;
         public final int avgLossPct;
         public final List<SampleRow> rows;
 
-        public SessionLog(String id, long startTimeMs, long endTimeMs, long durationSec,
+        public SessionLog(String id, String label, long startTimeMs, long endTimeMs, long durationSec,
                           String timezoneLabel, String target, int sampleCount,
-                          int avgScore, int avgTcpMs, int avgRealMs, int avgJitterMs, int avgLossPct,
+                          int avgScore, int avgTcpMs, int minTcpMs, int p95TcpMs, int maxTcpMs,
+                          int avgRealMs, int minRealMs, int p95RealMs, int maxRealMs,
+                          int avgJitterMs, int avgLossPct,
                           List<SampleRow> rows) {
             this.id = id;
+            this.label = label != null ? label.trim() : "";
             this.startTimeMs = startTimeMs;
             this.endTimeMs = endTimeMs;
             this.durationSec = durationSec;
@@ -78,10 +89,24 @@ public final class SessionRecorder {
             this.sampleCount = sampleCount;
             this.avgScore = avgScore;
             this.avgTcpMs = avgTcpMs;
+            this.minTcpMs = minTcpMs;
+            this.p95TcpMs = p95TcpMs;
+            this.maxTcpMs = maxTcpMs;
             this.avgRealMs = avgRealMs;
+            this.minRealMs = minRealMs;
+            this.p95RealMs = p95RealMs;
+            this.maxRealMs = maxRealMs;
             this.avgJitterMs = avgJitterMs;
             this.avgLossPct = avgLossPct;
             this.rows = rows != null ? rows : new ArrayList<>();
+        }
+
+        public SessionLog withLabel(String newLabel) {
+            return new SessionLog(id, newLabel, startTimeMs, endTimeMs, durationSec,
+                    timezoneLabel, target, sampleCount, avgScore,
+                    avgTcpMs, minTcpMs, p95TcpMs, maxTcpMs,
+                    avgRealMs, minRealMs, p95RealMs, maxRealMs,
+                    avgJitterMs, avgLossPct, rows);
         }
     }
 
@@ -153,6 +178,17 @@ public final class SessionRecorder {
         }
     }
 
+    private static int[] computeStats(List<Integer> vals) {
+        if (vals.isEmpty()) return new int[]{-1, -1, -1};
+        Collections.sort(vals);
+        int n = vals.size();
+        int min = vals.get(0);
+        int max = vals.get(n - 1);
+        int p95Idx = Math.min(n - 1, Math.max(0, (int) Math.ceil(n * 0.95) - 1));
+        int p95 = vals.get(p95Idx);
+        return new int[]{min, p95, max};
+    }
+
     public static synchronized SessionLog stopRecording(Context ctx) {
         if (!recording) return null;
         recording = false;
@@ -165,8 +201,18 @@ public final class SessionRecorder {
         int avgJit = jitterCount > 0 ? (int) Math.round((double) jitterSum / jitterCount) : 0;
         int avgLoss = totalSamples > 0 ? (int) Math.round((failedSamples * 100.0) / totalSamples) : 0;
 
+        List<Integer> tcpVals = new ArrayList<>();
+        List<Integer> realVals = new ArrayList<>();
+        for (SampleRow r : activeRows) {
+            if (r.tcpMs > 0) tcpVals.add(r.tcpMs);
+            if (r.realMs > 0) realVals.add(r.realMs);
+        }
+        int[] tcpSt = computeStats(tcpVals);
+        int[] realSt = computeStats(realVals);
+
         SessionLog log = new SessionLog(
                 String.valueOf(endMs),
+                "",
                 startTimeMs,
                 endMs,
                 durSec,
@@ -175,7 +221,9 @@ public final class SessionRecorder {
                 totalSamples,
                 avgScore,
                 avgTcp,
+                tcpSt[0], tcpSt[1], tcpSt[2],
                 avgReal,
+                realSt[0], realSt[1], realSt[2],
                 avgJit,
                 avgLoss,
                 new ArrayList<>(activeRows)
@@ -269,8 +317,27 @@ public final class SessionRecorder {
                         ));
                     }
                 }
+                int minTcp = o.optInt("minTcp", -1);
+                int p95Tcp = o.optInt("p95Tcp", -1);
+                int maxTcp = o.optInt("maxTcp", -1);
+                int minRd = o.optInt("minRd", -1);
+                int p95Rd = o.optInt("p95Rd", -1);
+                int maxRd = o.optInt("maxRd", -1);
+                if (minTcp < 0 && !rows.isEmpty()) {
+                    List<Integer> tv = new ArrayList<>();
+                    List<Integer> rv = new ArrayList<>();
+                    for (SampleRow r : rows) {
+                        if (r.tcpMs > 0) tv.add(r.tcpMs);
+                        if (r.realMs > 0) rv.add(r.realMs);
+                    }
+                    int[] ts = computeStats(tv);
+                    int[] rs = computeStats(rv);
+                    minTcp = ts[0]; p95Tcp = ts[1]; maxTcp = ts[2];
+                    minRd = rs[0]; p95Rd = rs[1]; maxRd = rs[2];
+                }
                 out.add(new SessionLog(
                         o.optString("id", ""),
+                        o.optString("label", ""),
                         o.optLong("start", 0),
                         o.optLong("end", 0),
                         o.optLong("dur", 0),
@@ -279,7 +346,9 @@ public final class SessionRecorder {
                         o.optInt("count", 0),
                         o.optInt("score", 0),
                         o.optInt("tcp", -1),
+                        minTcp, p95Tcp, maxTcp,
                         o.optInt("rd", -1),
+                        minRd, p95Rd, maxRd,
                         o.optInt("jit", 0),
                         o.optInt("loss", 0),
                         rows
@@ -287,6 +356,24 @@ public final class SessionRecorder {
             }
         } catch (Throwable ignored) {}
         return out;
+    }
+
+    public static synchronized SessionLog updateLogLabel(Context ctx, String id, String label) {
+        if (id == null) return null;
+        String clean = label != null ? label.trim() : "";
+        List<SessionLog> all = loadLogs(ctx);
+        SessionLog updated = null;
+        for (int i = 0; i < all.size(); i++) {
+            if (id.equals(all.get(i).id)) {
+                updated = all.get(i).withLabel(clean);
+                all.set(i, updated);
+                break;
+            }
+        }
+        if (updated != null) {
+            saveLogs(ctx, all);
+        }
+        return updated;
     }
 
     public static synchronized void deleteLog(Context ctx, String id) {
@@ -306,6 +393,7 @@ public final class SessionRecorder {
             for (SessionLog l : logs) {
                 JSONObject o = new JSONObject();
                 o.put("id", l.id);
+                o.put("label", l.label);
                 o.put("start", l.startTimeMs);
                 o.put("end", l.endTimeMs);
                 o.put("dur", l.durationSec);
@@ -314,7 +402,13 @@ public final class SessionRecorder {
                 o.put("count", l.sampleCount);
                 o.put("score", l.avgScore);
                 o.put("tcp", l.avgTcpMs);
+                o.put("minTcp", l.minTcpMs);
+                o.put("p95Tcp", l.p95TcpMs);
+                o.put("maxTcp", l.maxTcpMs);
                 o.put("rd", l.avgRealMs);
+                o.put("minRd", l.minRealMs);
+                o.put("p95Rd", l.p95RealMs);
+                o.put("maxRd", l.maxRealMs);
                 o.put("jit", l.avgJitterMs);
                 o.put("loss", l.avgLossPct);
                 JSONArray rArr = new JSONArray();
@@ -339,9 +433,20 @@ public final class SessionRecorder {
         } catch (Throwable ignored) {}
     }
 
+    private static String fmtMs(int ms) {
+        return ms > 0 ? (ms + " ms") : "--";
+    }
+
     public static String buildMarkdown(SessionLog log) {
         StringBuilder sb = new StringBuilder();
-        sb.append("# NetPulse Session Log\n\n");
+        sb.append("# NetPulse Session Log");
+        if (!log.label.isEmpty()) {
+            sb.append(" — ").append(log.label);
+        }
+        sb.append("\n\n");
+        if (!log.label.isEmpty()) {
+            sb.append("- **Label:** ").append(log.label).append('\n');
+        }
         sb.append("- **Start:** ").append(formatLocalDateTime(log.startTimeMs)).append('\n');
         sb.append("- **End:** ").append(formatLocalDateTime(log.endTimeMs)).append('\n');
         sb.append("- **Timezone:** ").append(log.timezoneLabel).append('\n');
@@ -349,14 +454,21 @@ public final class SessionRecorder {
         sb.append("- **Target:** `").append(log.target).append("`\n");
         sb.append("- **Samples:** ").append(log.sampleCount).append("\n\n");
 
-        sb.append("## Summary Averages\n\n");
-        sb.append("| Metric | Average |\n");
-        sb.append("|---|---|\n");
-        sb.append("| Quality Score | **").append(log.avgScore).append("%** |\n");
-        sb.append("| Real Delay | ").append(log.avgRealMs > 0 ? (log.avgRealMs + " ms") : "--").append(" |\n");
-        sb.append("| TCPing | ").append(log.avgTcpMs > 0 ? (log.avgTcpMs + " ms") : "--").append(" |\n");
-        sb.append("| Jitter | ").append(log.avgJitterMs).append(" ms |\n");
-        sb.append("| Probe Loss | ").append(log.avgLossPct).append("% |\n\n");
+        sb.append("## Summary\n\n");
+        sb.append("| Metric | Min | Avg | P95 | Max |\n");
+        sb.append("|---|---:|---:|---:|---:|\n");
+        sb.append("| Real Delay | ").append(fmtMs(log.minRealMs))
+                .append(" | **").append(fmtMs(log.avgRealMs)).append("**")
+                .append(" | ").append(fmtMs(log.p95RealMs))
+                .append(" | ").append(fmtMs(log.maxRealMs)).append(" |\n");
+        sb.append("| TCPing | ").append(fmtMs(log.minTcpMs))
+                .append(" | **").append(fmtMs(log.avgTcpMs)).append("**")
+                .append(" | ").append(fmtMs(log.p95TcpMs))
+                .append(" | ").append(fmtMs(log.maxTcpMs)).append(" |\n\n");
+
+        sb.append("- **Avg Quality Score:** **").append(log.avgScore).append("%**\n");
+        sb.append("- **Avg Jitter:** ").append(log.avgJitterMs).append(" ms\n");
+        sb.append("- **Recording Probe Loss:** ").append(log.avgLossPct).append("%\n\n");
 
         if (!log.rows.isEmpty()) {
             sb.append("## Probe Samples\n\n");
@@ -380,7 +492,11 @@ public final class SessionRecorder {
     public static String exportMarkdownToDownloads(Context ctx, SessionLog log) throws Exception {
         SimpleDateFormat fnFmt = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US);
         fnFmt.setTimeZone(TimeZone.getDefault());
-        String filename = "NetPulse-log-" + fnFmt.format(new Date(log.startTimeMs)) + ".md";
+        String slug = log.label.replaceAll("[^a-zA-Z0-9._-]+", "-").replaceAll("^-+|-+$", "");
+        if (slug.length() > 28) slug = slug.substring(0, 28);
+        String filename = slug.isEmpty()
+                ? ("NetPulse-log-" + fnFmt.format(new Date(log.startTimeMs)) + ".md")
+                : ("NetPulse-log-" + slug + "-" + fnFmt.format(new Date(log.startTimeMs)) + ".md");
         byte[] bytes = buildMarkdown(log).getBytes(StandardCharsets.UTF_8);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

@@ -34,6 +34,7 @@ public final class Prefs {
     private static final String KEY_TARGET = "target";
     private static final String KEY_MODE = "mode";
     private static final String KEY_INTERVAL_SEC = "interval_sec";
+    private static final String KEY_MOBILE_INTERVAL_SEC = "mobile_interval_sec";
     private static final String KEY_ICON_MODE = "icon_mode";
     private static final String KEY_SPEED_MODE = "notif_speed_mode";
     private static final String KEY_SPEED_AVG_SEC = "notif_speed_avg_sec";
@@ -86,6 +87,17 @@ public final class Prefs {
 
     public static void setIntervalSec(Context ctx, int sec) {
         sp(ctx).edit().putInt(KEY_INTERVAL_SEC, sec).apply();
+    }
+
+    public static int getMobileIntervalSec(Context ctx) {
+        int val = sp(ctx).getInt(KEY_MOBILE_INTERVAL_SEC, 15);
+        if (val < 2) return 5;
+        if (val > 60) return 60;
+        return val;
+    }
+
+    public static void setMobileIntervalSec(Context ctx, int sec) {
+        sp(ctx).edit().putInt(KEY_MOBILE_INTERVAL_SEC, sec).apply();
     }
 
     public static String getIconMode(Context ctx) {
@@ -236,6 +248,7 @@ public final class Prefs {
                 .putString(KEY_TARGET, "cp.cloudflare.com:443")
                 .putString(KEY_MODE, MODE_FULL_HTTPS)
                 .putInt(KEY_INTERVAL_SEC, 10)
+                .putInt(KEY_MOBILE_INTERVAL_SEC, 15)
                 .putString(KEY_ICON_MODE, ICON_SCORE)
                 .putString(KEY_SPEED_MODE, SPEED_TOTAL)
                 .putInt(KEY_SPEED_AVG_SEC, 3)

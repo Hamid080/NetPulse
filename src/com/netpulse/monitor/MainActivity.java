@@ -32,6 +32,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -84,7 +85,9 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnModeFull;
     private Button btnModeTcp;
     private final List<Button> intervalButtons = new ArrayList<>();
-    private final int[] intervals = new int[]{2, 3, 5, 10, 15};
+    private final int[] intervals = new int[]{2, 5, 10, 15, 30};
+    private final List<Button> mobileIntervalButtons = new ArrayList<>();
+    private final int[] mobileIntervals = new int[]{5, 10, 15, 20, 30};
     private Button btnIconScore;
     private Button btnIconReal;
     private Button btnIconTcp;
@@ -613,8 +616,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         presetsContainer = new LinearLayout(this);
         presetsContainer.setOrientation(LinearLayout.HORIZONTAL);
         hsv.addView(presetsContainer);
-        probeCard.addView(hsv, lpMatchWrap(0, 0, 0, dp(12)));
+        probeCard.addView(hsv, lpMatchWrap(0, 0, 0, dp(10)));
         rebuildPresetChips();
+
+        Button btnCompareTargets = makePillButton("Compare 4 Targets (Cloudflare • Google • Mullvad • GitHub)", 0xFF1E293B, 0xFF38BDF8);
+        btnCompareTargets.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnCompareTargets.setPadding(dp(12), dp(8), dp(12), dp(8));
+        btnCompareTargets.setOnClickListener(v -> runMultiTargetCheck());
+        probeCard.addView(btnCompareTargets, lpMatchWrap(0, 0, 0, dp(12)));
 
         probeCard.addView(makeText("Measurement Mode", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout modeRow = new LinearLayout(this);
@@ -638,10 +647,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         });
         modeRow.addView(btnModeTcp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        probeCard.addView(makeText("Steady Probe Interval", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        probeCard.addView(makeText("Wi-Fi Probe Interval", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
         LinearLayout intRow = new LinearLayout(this);
         intRow.setOrientation(LinearLayout.HORIZONTAL);
-        probeCard.addView(intRow, lpMatchWrap(0, 0, 0, 0));
+        probeCard.addView(intRow, lpMatchWrap(0, 0, 0, dp(10)));
         intervalButtons.clear();
         for (int i = 0; i < intervals.length; i++) {
             final int sec = intervals[i];
@@ -654,6 +663,24 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             intervalButtons.add(b);
             if (i > 0) intRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
             intRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+
+        probeCard.addView(makeText("Mobile (4G/5G) Probe Interval", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(6)));
+        LinearLayout mobIntRow = new LinearLayout(this);
+        mobIntRow.setOrientation(LinearLayout.HORIZONTAL);
+        probeCard.addView(mobIntRow, lpMatchWrap(0, 0, 0, 0));
+        mobileIntervalButtons.clear();
+        for (int i = 0; i < mobileIntervals.length; i++) {
+            final int sec = mobileIntervals[i];
+            Button b = makeChoiceButton(sec + "s");
+            b.setOnClickListener(v -> {
+                Prefs.setMobileIntervalSec(this, sec);
+                refreshConfigButtons();
+                if (LiveState.isRunning()) NetMonitorService.sendAction(this, NetMonitorService.ACTION_RELOAD_CONFIG);
+            });
+            mobileIntervalButtons.add(b);
+            if (i > 0) mobIntRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+            mobIntRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         }
 
         // --- CARD 2: NOTIFICATION & DISPLAY (collapsible, collapsed by default) ---
@@ -1198,7 +1225,10 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         top.setGravity(Gravity.CENTER_VERTICAL);
         item.addView(top, lpMatchWrap(0, 0, 0, dp(3)));
 
-        top.addView(makeText(SessionRecorder.formatLocalDateTime(log.startTimeMs), 12, 0xFFE2E8F0, true),
+        String titleLine = !log.label.isEmpty()
+                ? (log.label + "  •  " + SessionRecorder.formatLocalDateTime(log.startTimeMs))
+                : SessionRecorder.formatLocalDateTime(log.startTimeMs);
+        top.addView(makeText(titleLine, 12, !log.label.isEmpty() ? 0xFF38BDF8 : 0xFFE2E8F0, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView durBadge = makeText(SessionRecorder.formatDuration(log.durationSec), 11, 0xFF0B0F17, true);
@@ -1211,23 +1241,31 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         String metrics = "Score " + log.avgScore + "%  •  RD "
                 + (log.avgRealMs > 0 ? (log.avgRealMs + "ms") : "--")
+                + (log.p95RealMs > 0 ? (" (P95 " + log.p95RealMs + ")") : "")
                 + "  •  TCP " + (log.avgTcpMs > 0 ? (log.avgTcpMs + "ms") : "--")
-                + "  •  Jit " + log.avgJitterMs + "ms  •  Loss " + log.avgLossPct + "%";
+                + "  •  Loss " + log.avgLossPct + "%";
         item.addView(makeText(metrics, 11.5f, 0xFFCBD5E1, true), lpMatchWrap(0, 0, 0, dp(7)));
 
         LinearLayout actRow = new LinearLayout(this);
         actRow.setOrientation(LinearLayout.HORIZONTAL);
         item.addView(actRow, lpMatchWrap(0, 0, 0, 0));
 
-        Button btnExport = makePillButton("Export .md", 0xFF1E293B, 0xFF4ADE80);
-        btnExport.setPadding(dp(10), dp(6), dp(10), dp(6));
-        btnExport.setOnClickListener(v -> exportLogToDownloads(log));
-        actRow.addView(btnExport, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button btnView = makePillButton("Details", 0xFF1E293B, 0xFF38BDF8);
+        btnView.setPadding(dp(8), dp(6), dp(8), dp(6));
+        btnView.setOnClickListener(v -> showSessionSummaryDialog(log));
+        actRow.addView(btnView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
 
-        actRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+        actRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+
+        Button btnExport = makePillButton("Export .md", 0xFF1E293B, 0xFF4ADE80);
+        btnExport.setPadding(dp(8), dp(6), dp(8), dp(6));
+        btnExport.setOnClickListener(v -> exportLogToDownloads(log));
+        actRow.addView(btnExport, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
+
+        actRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
 
         Button btnDelete = makePillButton("Delete", 0xFF1E293B, 0xFFF87171);
-        btnDelete.setPadding(dp(10), dp(6), dp(10), dp(6));
+        btnDelete.setPadding(dp(8), dp(6), dp(8), dp(6));
         btnDelete.setOnClickListener(v -> {
             SessionRecorder.deleteLog(this, log.id);
             rebuildSavedLogs();
@@ -1277,16 +1315,35 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         TextView tvAvgScore = makeText("Avg Score: " + log.avgScore + "%", 22, 0xFF4ADE80, true);
         box.addView(tvAvgScore, lpMatchWrap(0, 0, 0, dp(8)));
 
-        String detail = "Avg Real Delay:  " + (log.avgRealMs > 0 ? (log.avgRealMs + " ms") : "--")
-                + "\nAvg TCPing:      " + (log.avgTcpMs > 0 ? (log.avgTcpMs + " ms") : "--")
-                + "\nAvg Jitter:      " + log.avgJitterMs + " ms"
-                + "\nAvg Probe Loss:  " + log.avgLossPct + "%";
-        TextView tvDet = makeText(detail, 12.5f, 0xFFE2E8F0, false);
+        String rdRange = log.avgRealMs > 0
+                ? String.format(Locale.US, "%dms  (min %d / p95 %d / max %d)",
+                    log.avgRealMs, log.minRealMs, log.p95RealMs, log.maxRealMs)
+                : "--";
+        String tcpRange = log.avgTcpMs > 0
+                ? String.format(Locale.US, "%dms  (min %d / p95 %d / max %d)",
+                    log.avgTcpMs, log.minTcpMs, log.p95TcpMs, log.maxTcpMs)
+                : "--";
+
+        String detail = "RD:    " + rdRange
+                + "\nTCP:   " + tcpRange
+                + "\nJit:   " + log.avgJitterMs + " ms   |   Loss: " + log.avgLossPct + "%";
+        TextView tvDet = makeText(detail, 11.5f, 0xFFE2E8F0, false);
         tvDet.setTypeface(Typeface.MONOSPACE);
         tvDet.setLineSpacing(dp(3), 1f);
-        tvDet.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tvDet.setPadding(dp(11), dp(10), dp(11), dp(10));
         tvDet.setBackground(makeRoundedBg(0xFF131B2E, 0xFF1E293B, dp(10)));
-        box.addView(tvDet, lpMatchWrap(0, 0, 0, dp(14)));
+        box.addView(tvDet, lpMatchWrap(0, 0, 0, dp(10)));
+
+        EditText etLabel = new EditText(this);
+        etLabel.setText(log.label);
+        etLabel.setHint("Optional label (e.g. Irancell 4G + Mullvad)");
+        etLabel.setTextColor(0xFFF8FAFC);
+        etLabel.setHintTextColor(0xFF64748B);
+        etLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        etLabel.setSingleLine(true);
+        etLabel.setPadding(dp(11), dp(9), dp(11), dp(9));
+        etLabel.setBackground(makeRoundedBg(0xFF131B2E, 0xFF334155, dp(10)));
+        box.addView(etLabel, lpMatchWrap(0, 0, 0, dp(14)));
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setView(box)
@@ -1297,23 +1354,104 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         box.addView(btnRow, lpMatchWrap(0, 0, 0, 0));
 
-        Button btnClose = makePillButton("Close", 0xFF1E293B, 0xFFCBD5E1);
-        btnClose.setOnClickListener(v -> dialog.dismiss());
+        Button btnClose = makePillButton("Save & Close", 0xFF1E293B, 0xFFCBD5E1);
+        btnClose.setOnClickListener(v -> {
+            String newLabel = etLabel.getText().toString().trim();
+            if (!newLabel.equals(log.label)) {
+                SessionRecorder.updateLogLabel(this, log.id, newLabel);
+                rebuildSavedLogs();
+            }
+            dialog.dismiss();
+        });
         btnRow.addView(btnClose, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         btnRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
 
         Button btnExp = makePillButton("Export .md", 0xFF0284C7, 0xFFFFFFFF);
         btnExp.setOnClickListener(v -> {
-            exportLogToDownloads(log);
+            String newLabel = etLabel.getText().toString().trim();
+            SessionRecorder.SessionLog toExport = log;
+            if (!newLabel.equals(log.label)) {
+                SessionRecorder.SessionLog updated = SessionRecorder.updateLogLabel(this, log.id, newLabel);
+                if (updated != null) toExport = updated;
+                rebuildSavedLogs();
+            }
+            exportLogToDownloads(toExport);
             dialog.dismiss();
         });
-        btnRow.addView(btnExp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+        btnRow.addView(btnExp, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.1f));
 
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
         }
         dialog.show();
+    }
+
+    private void runMultiTargetCheck() {
+        final String[][] targets = new String[][]{
+                {"Cloudflare", "cp.cloudflare.com:443"},
+                {"Google", "www.gstatic.com:443"},
+                {"Mullvad", "am.i.mullvad.net:443"},
+                {"GitHub", "github.com:443"}
+        };
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
+        box.setBackground(makeRoundedBg(0xFF0F172A, 0xFF38BDF8, dp(18)));
+
+        box.addView(makeText("Multi-Target Check", 17, 0xFFF8FAFC, true), lpMatchWrap(0, 0, 0, dp(4)));
+        box.addView(makeText("Fresh single-socket TCP + HTTPS probe to 4 servers in parallel.", 11.5f, 0xFF94A3B8, false),
+                lpMatchWrap(0, 0, 0, dp(12)));
+
+        LinearLayout resultsBox = new LinearLayout(this);
+        resultsBox.setOrientation(LinearLayout.VERTICAL);
+        resultsBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        resultsBox.setBackground(makeRoundedBg(0xFF131B2E, 0xFF1E293B, dp(10)));
+        box.addView(resultsBox, lpMatchWrap(0, 0, 0, dp(14)));
+
+        final TextView[] rowViews = new TextView[targets.length];
+        for (int i = 0; i < targets.length; i++) {
+            TextView tv = makeText(String.format(Locale.US, "%-11s  Probing…", targets[i][0]), 12, 0xFF94A3B8, false);
+            tv.setTypeface(Typeface.MONOSPACE);
+            resultsBox.addView(tv, lpMatchWrap(0, dp(3), 0, dp(3)));
+            rowViews[i] = tv;
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(box)
+                .setCancelable(true)
+                .create();
+
+        Button btnClose = makePillButton("Close", 0xFF1E293B, 0xFFCBD5E1);
+        btnClose.setOnClickListener(v -> dialog.dismiss());
+        box.addView(btnClose, lpMatchWrap(0, 0, 0, 0));
+
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+        }
+        dialog.show();
+
+        final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(targets.length);
+        for (int i = 0; i < targets.length; i++) {
+            final int idx = i;
+            final String label = targets[i][0];
+            final String host = targets[i][1];
+            pool.execute(() -> {
+                NetworkProber.TargetCheckResult r = NetworkProber.quickProbeTarget(label, host);
+                runOnUiThread(() -> {
+                    if (r.ok) {
+                        rowViews[idx].setText(String.format(Locale.US, "%-11s TCP %4dms  RD %4dms", r.label, r.tcpMs, r.realMs));
+                        rowViews[idx].setTextColor(r.realMs <= 450 ? 0xFF4ADE80 : (r.realMs <= 900 ? 0xFFFACC15 : 0xFFFB923C));
+                    } else {
+                        String msg = r.error.isEmpty() ? "FAIL" : r.error;
+                        rowViews[idx].setText(String.format(Locale.US, "%-11s FAIL (%s)", r.label, msg));
+                        rowViews[idx].setTextColor(0xFFF87171);
+                    }
+                });
+            });
+        }
+        pool.shutdown();
     }
 
     private void onNotifPrefChanged() {
@@ -1356,6 +1494,11 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         int curInt = Prefs.getIntervalSec(this);
         for (int i = 0; i < intervals.length; i++) {
             styleChoice(intervalButtons.get(i), intervals[i] == curInt);
+        }
+
+        int curMobInt = Prefs.getMobileIntervalSec(this);
+        for (int i = 0; i < mobileIntervals.length; i++) {
+            styleChoice(mobileIntervalButtons.get(i), mobileIntervals[i] == curMobInt);
         }
 
         String icon = Prefs.getIconMode(this);

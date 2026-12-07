@@ -11,7 +11,7 @@ Built specifically for unstable, throttled, DPI-filtered, or VPN-routed connecti
 Standard ping apps often report `20 ms / Good` even when international HTTPS traffic is throttled, dropped by DPI, or DNS-poisoned. NetPulse probes the full real path on every cycle:
 
 - **Single-Socket Fresh TCPing & Real Delay (RD)**: Measures `SYN → SYN-ACK` (`TCPing`), then immediately upgrades the **same fresh socket** to `SSLSocket` (`TLS handshake + HTTP HEAD TTFB`) for `Real Delay` — catching DPI stalls and international throttling with **50% fewer TCP handshakes and radio wakeups**.
-- **Battery-First Architecture**: Short 2-minute DNS cache (auto-cleared on network change or failure), event-driven transport caching via `NetworkCallback`, zero background 1-second timer wakeups when Speed is `Off`, and **Screen-Off Probing defaulted to `Off`**.
+- **Battery-First Architecture**: Auto-shrinking probe thread pool (0 idle threads), short 2-minute DNS cache (auto-cleared on network change or failure), event-driven transport caching via `NetworkCallback`, zero background 1-second timer wakeups when Speed is `Off`, **separate Wi-Fi (`10s`) & Mobile 4G/5G (`15s`) intervals**, and **Screen-Off Probing defaulted to `Off`**.
 - **DNS Sinkhole & Intranet Detection**: Flags poisoned DNS responses (e.g. `10.10.34.x`, `0.0.0.0`, `127.0.0.1`) and TCP-open / HTTPS-blocked intranet states.
 - **Log-Logistic Health Score (`0%` – `100%`)**:
   - `0%` (`OFFLINE`) is reserved strictly for literal offline / 100% probe loss.
@@ -31,7 +31,7 @@ Standard ping apps often report `20 ms / Good` even when international HTTPS tra
 - **Session Recorder & Markdown Logs (Advanced Mode)**:
   - Start/stop recording from the app or directly from the notification shade (`Record` / `Stop Rec`), with a live `● REC` badge in the top bar and `🔴REC` indicator in the notification.
   - Triggers a silent fast-probe ramp (`10 in 5s → 10 in 10s → steady`) and calculates **recording-only loss %** and averages independently from pre-recording rolling averages.
-  - Stops with a summary popup using your phone's local date, time & timezone, saves the log persistently, and exports clean `.md` reports directly to Android's **Downloads** folder.
+  - Stops with a summary popup showing local date/time, timezone, **`Min / Avg / P95 / Max` latency**, and an **optional label/note**; auto-saves any active recording on Exit; exports clean `.md` reports directly to Android's **Downloads** folder.
 
 ---
 
@@ -46,8 +46,8 @@ On first launch, NetPulse lets you choose **Normal** or **Advanced** mode (switc
 
 ### Advanced Mode
 Organized into 3 clean collapsible settings cards (collapsed by default):
-1. **Probing & Target**: Custom IP/domain + presets (`cp.cloudflare.com:443`, `www.gstatic.com:443`, `am.i.mullvad.net:443`, `1.1.1.1:443`, `8.8.8.8:443`, `github.com:443`), Measurement Mode (`HTTPS` / `TCPing Only`), Steady Probe Interval (`2s`, `3s`, `5s`, `10s` default, `15s`).
-2. **Notification & Display**: Status Bar Icon (`Health %` / `RD ms` / `TCP ms`), Metrics Shown (`TCP / RD / Jitter / Loss`), Metrics Averaging (`Instant` / `2-probe` / `3-probe`), Speed Display (`Total ↕` / `Separate ↓↑` / `Off` — always in `KB/s` & `MB/s`, never bits), Speed Averaging (`Instant` / `2s` / `3s`), plus notification actions **`Record | Refresh | Pause`**.
+1. **Probing & Target**: Custom IP/domain + presets, **Compare 4 Targets** (parallel Cloudflare / Google / Mullvad / GitHub check), Measurement Mode (`HTTPS` / `TCPing Only`), **Wi-Fi Probe Interval** (`2s`, `5s`, `10s` default, `15s`, `30s`), and **Mobile (4G/5G) Probe Interval** (`5s`, `10s`, `15s` default, `20s`, `30s`).
+2. **Notification & Display**: Status Bar Icon (`Health %` / `RD ms` / `TCP ms`), Metrics Shown (`TCP / RD / Jitter / Loss`), Metrics Averaging (`Instant` / `2-probe` / `3-probe`), Speed Display (`Total ↕` / `Separate ↓↑` / `Off` — always in `KB/s` & `MB/s`, never bits), Speed Averaging (`Instant` / `2s` / `3s`), notification actions **`Record | Refresh | Pause`**, plus an **Android Quick Settings Tile** for one-tap Start / Pause / Resume.
 3. **Behavior & Battery**: Auto-Refresh on Network / VPN Change (`On` / `Off`), Screen-Off Probing (`Keep` / `30s` / `1 min` / `Off` default), and Reset to Defaults.
 
 ---

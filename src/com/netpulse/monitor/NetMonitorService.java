@@ -34,8 +34,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -129,7 +131,10 @@ public final class NetMonitorService extends Service {
         createChannel();
         initPendingIntents();
         scheduler = Executors.newScheduledThreadPool(2);
-        probePool = Executors.newFixedThreadPool(6);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                4, 4, 30L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        pool.allowCoreThreadTimeOut(true);
+        probePool = pool;
 
         try {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -167,8 +172,13 @@ public final class NetMonitorService extends Service {
         String action = intent != null ? intent.getAction() : ACTION_START;
 
         if (ACTION_STOP.equals(action)) {
+            if (SessionRecorder.isRecording()) {
+                SessionRecorder.SessionLog saved = SessionRecorder.stopRecording(this);
+                LiveState.notifyRecordingChanged(false, saved);
+            }
             Prefs.setRunning(this, false);
             LiveState.setStatus(false, false);
+            NetPulseTileService.requestRefresh(this);
             foregroundStarted = false;
             stopAllTasks();
             stopForeground(true);
@@ -212,9 +222,11 @@ public final class NetMonitorService extends Service {
                 prober.resetWindow();
                 LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
                 LiveState.setStatus(true, true);
+                NetPulseTileService.requestRefresh(this);
                 updateNotification(LiveState.getLatest(), true);
             } else {
                 LiveState.setStatus(true, false);
+                NetPulseTileService.requestRefresh(this);
                 syncSpeedLoop();
                 startWarmupCycle();
             }
@@ -225,6 +237,7 @@ public final class NetMonitorService extends Service {
             paused = false;
             Prefs.setRunning(this, true);
             LiveState.setStatus(true, false);
+            NetPulseTileService.requestRefresh(this);
             syncSpeedLoop();
             startWarmupCycle();
             return START_STICKY;
@@ -234,6 +247,7 @@ public final class NetMonitorService extends Service {
         paused = false;
         Prefs.setRunning(this, true);
         LiveState.setStatus(true, false);
+        NetPulseTileService.requestRefresh(this);
 
         syncSpeedLoop();
         startWarmupCycle();
@@ -503,10 +517,18 @@ public final class NetMonitorService extends Service {
             cancelProbeSchedule();
             steadyProbeInFlight.set(false);
             dispatchAsyncProbe(gen, false);
-            startSteadyLoop(gen, Prefs.getIntervalSec(this));
+            startSteadyLoop(gen, getTransportIntervalSec());
         } else {
             updateNotification(LiveState.getLatest(), true);
         }
+    }
+
+    private int getTransportIntervalSec() {
+        String tr = cachedTransport;
+        if (tr != null && tr.contains("Mobile")) {
+            return Prefs.getMobileIntervalSec(this);
+        }
+        return Prefs.getIntervalSec(this);
     }
 
     private int getActiveSteadyIntervalSec() {
@@ -515,7 +537,7 @@ public final class NetMonitorService extends Service {
             if (Prefs.SCREEN_OFF_60S.equals(policy)) return 60;
             if (Prefs.SCREEN_OFF_30S.equals(policy)) return 30;
         }
-        return Prefs.getIntervalSec(this);
+        return getTransportIntervalSec();
     }
 
     private boolean needsSpeedLoop() {
@@ -676,7 +698,7 @@ public final class NetMonitorService extends Service {
                 needsRefreshOnScreenOn = true;
                 return;
             }
-            int userInt = Prefs.getIntervalSec(this);
+            int userInt = getTransportIntervalSec();
             if (screenOn && userInt > 5) {
                 // Stage 3 (silent): 5 probes every 5s (t = 20s, 25s, 30s, 35s, 40s), then steady loop
                 for (int k = 1; k <= 5; k++) {
@@ -742,7 +764,7 @@ public final class NetMonitorService extends Service {
                 needsRefreshOnScreenOn = true;
                 return;
             }
-            int userInt = Prefs.getIntervalSec(this);
+            int userInt = getTransportIntervalSec();
             if (screenOn && userInt > 5) {
                 for (int k = 1; k <= 5; k++) {
                     probeSchedule.add(scheduler.schedule(() -> {
