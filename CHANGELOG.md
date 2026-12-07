@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to **NetPulse** are documented in this file.
+
+Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 2.9 → 3.0`).
+
+---
+
+## [v2.0] — 2026-12-07
+
+Major milestone release consolidating all battery, diagnostic, charting, and UI refinements into a clean, lightweight (~169 KB) daily-driver monitor.
+
+### Battery & Performance
+- **Single-socket probes**: Measures `TCPing` (`SYN → SYN-ACK`) and immediately upgrades the same fresh socket to TLS + `HEAD` for `Real Delay` — cutting TCP handshakes and cellular radio packets in half.
+- **Separate Wi-Fi & Mobile (4G/5G) intervals**: Defaults to **`10s` on Wi-Fi** and **`15s` on Mobile (4G/5G)**, with independent controls in Advanced Mode.
+- **Auto-shrinking thread pool**: Probe worker pool automatically scales down to 0 idle threads after 30s.
+- **2-minute DNS cache & event-driven transport cache**: Eliminates repeated DNS lookups and per-second `ConnectivityManager` polling.
+- **Zero-wakeup idle speed loop**: Completely cancels the 1-second timer when Speed is `Off` and the app UI is closed, paused, offline, or screen-off.
+- **Default Screen-Off Probing → `Off`**: Zero background probing while the phone is locked.
+
+### Diagnostics, Recording & UX
+- **Session Recorder & Markdown Logs**: Record from the app or notification shade (`Record | Refresh | Pause`) with top-bar `● REC` and notification `🔴REC` indicators, silent fast-probe ramp, independent recording-only loss %, **`Min / Avg / P95 / Max` latency**, optional log **labels/notes**, auto-save on Exit, and one-tap `.md` export to Android **Downloads**.
+- **One-Tap Multi-Target Check**: Compare Cloudflare, Google, Mullvad, and GitHub in parallel without affecting live rolling stats.
+- **Android Quick Settings Tile**: Start / Pause / Resume NetPulse directly from the Quick Settings shade.
+- **True Time-Scaled Live Chart**: Dynamic relative X-axis (`-5m`, `-3m`, `-1m`, `now`), per-probe micro-dots, and dashed session dividers across Refresh / Resume / Network Switch.
+- **Tidy Collapsible UI**: Normal vs Advanced modes with unified settings, 3 collapsible Advanced settings cards (collapsed by default), and `↺ Reset to Defaults`.
+
+---
+
+## [v1.0.10 – v1.0.22] — 2026-12-05 to 2026-12-07
+
+- `v1.0.22`: Auto-shrinking thread pool, separate Wi-Fi (`10s`) & Mobile (`15s`) intervals, auto-save recording on Exit, `Min / P95 / Max` + optional labels in Session Logs, Multi-Target Check, and Quick Settings Tile.
+- `v1.0.21`: Single-socket probes, 2-minute DNS cache, cached transport & `PendingIntent`s, idle speed timer stop, Screen-Off default `Off`.
+- `v1.0.20`: Collapsible Advanced settings cards (collapsed by default).
+- `v1.0.19`: Removed unused `usesCleartextTraffic` manifest flag and updated README.
+- `v1.0.18`: Grouped Advanced settings into 3 clean cards (*Probing & Target*, *Notification & Display*, *Behavior & Battery*).
+- `v1.0.17`: Dynamic relative X-axis (`-5m`, `-3m`, `-1m`, `now`) and probe micro-dots on chart lines.
+- `v1.0.16`: True time-scaled chart, top-bar & notification `REC` indicators, `Record | Refresh | Pause` notification actions, silent fast recording ramp, exact recording-only loss %.
+- `v1.0.15`: Session Recorder + `.md` export to Downloads, 10s default with 3-stage tapered warmup, chart dashed dividers, zero-power offline standby.
+- `v1.0.14`: In-app GitHub Releases update checker and automated GitHub Actions APK release workflow.
+- `v1.0.12 – v1.0.13`: Renamed Pro → Advanced, redesigned first-launch mode picker, unified settings across modes + Reset to Defaults.
+- `v1.0.10 – v1.0.11`: Auto-refresh on network/VPN change, screen-off probing policies, collapsible Normal burst card, clickable GitHub footer.

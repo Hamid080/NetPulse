@@ -14,20 +14,31 @@ OUT_APK="$BUILD_DIR/NetPulse.apk"
 rm -rf "$GEN_DIR" "$CLASSES_DIR" "$DEX_DIR" "$BUILD_DIR/res.zip" "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk" "$OUT_APK" "$OUT_APK.idsig"
 mkdir -p "$GEN_DIR" "$CLASSES_DIR" "$DEX_DIR"
 
-# Auto-bump versionCode & versionName so Android/MIUI always upgrades in-place without uninstalling
+# Auto-bump versionCode & versionName (X.Y -> X.(Y+1), rolling X.9 -> (X+1).0)
 python3 - "$APP_DIR/AndroidManifest.xml" << 'PYEOF'
 import re, sys
 path = sys.argv[1]
 with open(path, 'r', encoding='utf-8') as f:
     text = f.read()
-m = re.search(r'android:versionCode="(\d+)"', text)
-if m:
-    new_code = int(m.group(1)) + 1
+mc = re.search(r'android:versionCode="(\d+)"', text)
+mn = re.search(r'android:versionName="([^"]+)"', text)
+if mc:
+    new_code = int(mc.group(1)) + 1
+    if mn and re.fullmatch(r'\d+\.\d+', mn.group(1)):
+        major, minor = map(int, mn.group(1).split('.'))
+        if minor >= 9:
+            major += 1
+            minor = 0
+        else:
+            minor += 1
+        new_name = f"{major}.{minor}"
+    else:
+        new_name = "2.0"
     text = re.sub(r'android:versionCode="\d+"', f'android:versionCode="{new_code}"', text, count=1)
-    text = re.sub(r'android:versionName="[^"]+"', f'android:versionName="1.0.{new_code}"', text, count=1)
+    text = re.sub(r'android:versionName="[^"]+"', f'android:versionName="{new_name}"', text, count=1)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(text)
-    print(f"[0/5] Bumped versionCode -> {new_code} (v1.0.{new_code})")
+    print(f"[0/5] Bumped versionCode -> {new_code} (v{new_name})")
 PYEOF
 
 echo "[1/5] Compiling resources with aapt2..."

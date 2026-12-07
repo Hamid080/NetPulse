@@ -144,11 +144,32 @@ jobs:
           cp build/NetPulse.apk "build/NetPulse-${TAG}.apk"
           ls -lh build/NetPulse.apk "build/NetPulse-${TAG}.apk"
 
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          python3 - "${{ steps.meta.outputs.tag }}" << 'PYEOF'
+          import re, sys
+          tag = sys.argv[1]
+          body = ""
+          try:
+              with open("CHANGELOG.md", "r", encoding="utf-8") as f:
+                  text = f.read()
+              m = re.search(rf'^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=\n## \[|\Z)', text, re.S | re.M)
+              if m:
+                  body = m.group(1).strip()
+          except Exception:
+              pass
+          with open("build/release_notes.md", "w", encoding="utf-8") as out:
+              out.write(body)
+          print(f"Extracted {len(body)} chars of release notes for {tag}")
+          PYEOF
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: NetPulse ${{ steps.meta.outputs.tag }}
+          body_path: build/release_notes.md
           generate_release_notes: true
           files: |
             build/NetPulse-${{ steps.meta.outputs.tag }}.apk
