@@ -6,6 +6,14 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.6] — 2026-12-07
+
+### Android Quick Settings Tile Polish
+- **Heartbeat Pulse Wave Tile Icon**: Replaced the launcher icon with a crisp 24dp monochrome ECG/heartbeat wave vector (`ic_qs_pulse.xml`) that properly tints with Android/MIUI Quick Settings themes.
+- **Instant Toggle Feedback & Live Updates**: Tapping the Quick Settings tile now switches Active/Paused state **instantly (0ms)** without needing to close and reopen Quick Settings, and streams live score/latency updates while the shade is open.
+
+---
+
 ## [v2.5] — 2026-12-07
 
 ### Windows UI Overhaul, Metric Tile Fix & Lite Build
