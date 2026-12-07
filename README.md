@@ -16,11 +16,12 @@ Standard ping apps often report `20 ms / Good` even when international HTTPS tra
 - **Log-Logistic Health Score (`0%` – `100%`)**:
   - `0%` (`OFFLINE`) is reserved strictly for literal offline / 100% probe loss.
   - Connected links score asymptotically from `1%` to `99%` using Real Delay, Jitter, and Probe Loss — so a slow but usable VPN never falsely reads `0% OFFLINE`.
-- **3-Stage Tapered Warmup (Battery-Friendly `10s` Default)**:
-  - **Stage 1 (`0–5s`)**: `Calculating 5…1` — 10 fast probes (2/sec) for an instant baseline.
-  - **Stage 2 (`5–15s`)**: `Normalising` — unlocks live numbers while firing 10 probes (1/sec) to fill the 20-probe rolling window.
-  - **Stage 3 (`15–40s`)**: Silent settling bridge (5 probes every 5s when steady interval > 5s; skipped if ≤ 5s).
-  - **Steady State (`40s+`)**: Probes at your chosen interval (default **`10s`**).
+- **Snappy 3-Stage Tapered Warmup (Battery-Friendly)**:
+  - **Stage 1 (`0–3s`)**: `Calculating 3…2…1` — 6 fast probes (2/sec) for a quick baseline.
+  - **Stage 2 (`3–10s`)**: `Normalising` (7s) — unlocks live numbers while firing 7 probes (1/sec).
+  - **Stage 3 (`10–25s`)**: Silent settling bridge (3 probes every 5s when steady interval > 5s; skipped if ≤ 5s).
+  - **Steady State (`25s+`)**: Probes at your chosen interval (**`10s` Wi-Fi** / **`15s` Mobile 4G/5G** defaults).
+  - **Screen-On Wake**: Silently fires 3 quick readings in 3s (no `Calculating`/`Normalising` tags) and resumes steady state.
 - **Zero-Power Offline Standby**: When mobile data/Wi-Fi is off or dropped (e.g., during a non-VoLTE voice call), NetPulse halts all probes and speed polling, zeroes speed to `0`, and wakes automatically the moment connectivity returns.
 
 ---

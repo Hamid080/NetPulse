@@ -6,6 +6,16 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.2] — 2026-12-07
+
+### Improvements
+- **Snappier Warmup & Recording Ramp (25s total, 36% fewer probes)**:
+  - **Stage 1 (`0–3s`)**: 6 probes (2/sec) — `Calculating 3…2…1` on Start/Refresh/Resume (silent on Record).
+  - **Stage 2 (`3–10s`)**: 7 probes (1/sec) — `Normalising` (silent on Record).
+  - **Stage 3 (`10–25s`)**: Silent 15s bridge — 3 probes every 5s (when steady interval > 5s), then steady Wi-Fi (`10s`) / Mobile (`15s`) interval.
+
+---
+
 ## [v2.1] — 2026-12-07
 
 ### Improvements

@@ -667,11 +667,11 @@ public final class NetMonitorService extends Service {
     }
 
     /**
-     * Full reset + 3-stage tapered warmup:
-     *  - Stage 1 (0..5s):   Calculating 5..4..3..2..1, 10 probes @ 2/sec (every 500ms)
-     *  - Stage 2 (5..15s):  Normalising, shows preliminary numbers, 10 probes @ 1/sec
-     *  - Stage 3 (15..40s): Silent settling bridge (5 probes @ every 5s) when user interval > 5s
-     *  - Stage 4 (40s+):    Steady state @ user's chosen interval (default 10s)
+     * Full reset + snappy 3-stage tapered warmup:
+     *  - Stage 1 (0..3s):   Calculating 3..2..1, 6 probes @ 2/sec (every 500ms)
+     *  - Stage 2 (3..10s):  Normalising (7s), unlocks live numbers, 7 probes @ 1/sec
+     *  - Stage 3 (10..25s): Silent settling bridge (3 probes @ every 5s) when user interval > 5s
+     *  - Stage 4 (25s+):    Steady state @ user's Wi-Fi (10s) / Mobile 4G/5G (15s) interval
      */
     private synchronized void startWarmupCycle() {
         cancelProbeSchedule();
@@ -686,12 +686,12 @@ public final class NetMonitorService extends Service {
 
         final long gen = prober.resetWindow();
         LiveState.resetMetricsKeepChart();
-        LiveState.setWarmup(LiveState.PHASE_CALCULATING, 5);
+        LiveState.setWarmup(LiveState.PHASE_CALCULATING, 3);
         updateNotification(null, true);
 
-        // Countdown ticks: 4, 3, 2, 1 at t = 1s, 2s, 3s, 4s
-        for (int s = 1; s <= 4; s++) {
-            final int rem = 5 - s;
+        // Countdown ticks: 2, 1 at t = 1s, 2s
+        for (int s = 1; s <= 2; s++) {
+            final int rem = 3 - s;
             probeSchedule.add(scheduler.schedule(() -> {
                 if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                 LiveState.setWarmup(LiveState.PHASE_CALCULATING, rem);
@@ -699,30 +699,30 @@ public final class NetMonitorService extends Service {
             }, s, TimeUnit.SECONDS));
         }
 
-        // Stage 1: 10 probes at 2/sec (every 500ms: 0ms, 500ms, ..., 4500ms)
-        for (int i = 0; i < 10; i++) {
+        // Stage 1: 6 probes in 3s at 2/sec (every 500ms: 0ms, 500ms, ..., 2500ms)
+        for (int i = 0; i < 6; i++) {
             probeSchedule.add(scheduler.schedule(() -> {
                 if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                 dispatchAsyncProbe(gen, true);
             }, i * 500L, TimeUnit.MILLISECONDS));
         }
 
-        // Transition at t = 5s -> Normalising (preliminary numbers unlocked)
+        // Transition at t = 3s -> Normalising (preliminary numbers unlocked)
         probeSchedule.add(scheduler.schedule(() -> {
             if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
             LiveState.setWarmup(LiveState.PHASE_NORMALISING, 0);
             updateNotification(LiveState.getLatest(), true);
-        }, 5000L, TimeUnit.MILLISECONDS));
+        }, 3000L, TimeUnit.MILLISECONDS));
 
-        // Stage 2: 10 more probes at 1/sec (t = 5s, 6s, ..., 14s) to fill full 20-probe window
-        for (int i = 0; i < 10; i++) {
+        // Stage 2: 7 probes in 7s at 1/sec (t = 3s, 4s, ..., 9s)
+        for (int i = 0; i < 7; i++) {
             probeSchedule.add(scheduler.schedule(() -> {
                 if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                 dispatchAsyncProbe(gen, false);
-            }, 5000L + (i * 1000L), TimeUnit.MILLISECONDS));
+            }, 3000L + (i * 1000L), TimeUnit.MILLISECONDS));
         }
 
-        // Transition at t = 15s -> Clear Normalising tag (silent taper if interval > 5s)
+        // Transition at t = 10s -> Clear Normalising tag (silent 15s taper if interval > 5s)
         probeSchedule.add(scheduler.schedule(() -> {
             if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
             LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
@@ -734,8 +734,8 @@ public final class NetMonitorService extends Service {
             }
             int userInt = getTransportIntervalSec();
             if (screenOn && userInt > 5) {
-                // Stage 3 (silent): 5 probes every 5s (t = 20s, 25s, 30s, 35s, 40s), then steady loop
-                for (int k = 1; k <= 5; k++) {
+                // Stage 3 (silent, 15s): 3 probes every 5s (t = 15s, 20s, 25s), then steady loop
+                for (int k = 1; k <= 3; k++) {
                     probeSchedule.add(scheduler.schedule(() -> {
                         if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                         dispatchAsyncProbe(gen, false);
@@ -749,17 +749,17 @@ public final class NetMonitorService extends Service {
                         return;
                     }
                     startSteadyLoop(gen, getActiveSteadyIntervalSec());
-                }, 25000L, TimeUnit.MILLISECONDS));
+                }, 15000L, TimeUnit.MILLISECONDS));
             } else {
                 startSteadyLoop(gen, getActiveSteadyIntervalSec());
             }
-        }, 15000L, TimeUnit.MILLISECONDS));
+        }, 10000L, TimeUnit.MILLISECONDS));
     }
 
     /**
      * Silent fast-probe ramp when starting a recording:
      *  - Does NOT reset the notification rolling window and shows NO Calculating/Normalising tags.
-     *  - Fires 10 probes in 5s (2/sec), then 10 probes in 10s (1/sec), then 5 probes in 25s (if interval > 5s),
+     *  - Fires 6 probes in 3s (2/sec), then 7 probes in 7s (1/sec), then 3 probes in 15s (every 5s if interval > 5s),
      *    then resumes steady interval — giving rich data & accurate recording-only loss % quickly.
      */
     private synchronized void startRecordingProbeRamp() {
@@ -774,23 +774,23 @@ public final class NetMonitorService extends Service {
         steadyProbeInFlight.set(false);
         final long gen = prober.getGeneration();
 
-        // 10 probes in 5 seconds (every 500ms)
-        for (int i = 0; i < 10; i++) {
+        // 6 probes in 3 seconds (every 500ms)
+        for (int i = 0; i < 6; i++) {
             probeSchedule.add(scheduler.schedule(() -> {
                 if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                 dispatchAsyncProbe(gen, true);
             }, i * 500L, TimeUnit.MILLISECONDS));
         }
 
-        // 10 probes in next 10 seconds (every 1000ms)
-        for (int i = 0; i < 10; i++) {
+        // 7 probes in next 7 seconds (every 1000ms)
+        for (int i = 0; i < 7; i++) {
             probeSchedule.add(scheduler.schedule(() -> {
                 if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                 dispatchAsyncProbe(gen, false);
-            }, 5000L + (i * 1000L), TimeUnit.MILLISECONDS));
+            }, 3000L + (i * 1000L), TimeUnit.MILLISECONDS));
         }
 
-        // At t = 15s: taper 5x5s if user interval > 5s, else straight to steady loop
+        // At t = 10s: silent 15s taper (3x5s) if user interval > 5s, else straight to steady loop
         probeSchedule.add(scheduler.schedule(() -> {
             if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
             if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
@@ -800,7 +800,7 @@ public final class NetMonitorService extends Service {
             }
             int userInt = getTransportIntervalSec();
             if (screenOn && userInt > 5) {
-                for (int k = 1; k <= 5; k++) {
+                for (int k = 1; k <= 3; k++) {
                     probeSchedule.add(scheduler.schedule(() -> {
                         if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
                         dispatchAsyncProbe(gen, false);
@@ -814,11 +814,11 @@ public final class NetMonitorService extends Service {
                         return;
                     }
                     startSteadyLoop(gen, getActiveSteadyIntervalSec());
-                }, 25000L, TimeUnit.MILLISECONDS));
+                }, 15000L, TimeUnit.MILLISECONDS));
             } else {
                 startSteadyLoop(gen, getActiveSteadyIntervalSec());
             }
-        }, 15000L, TimeUnit.MILLISECONDS));
+        }, 10000L, TimeUnit.MILLISECONDS));
     }
 
     private synchronized void startSteadyLoop(final long gen, final int intervalSec) {
