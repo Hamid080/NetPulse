@@ -138,11 +138,11 @@ jobs:
           # 2. Lite framework-dependent .exe (~300 KB, requires .NET 8 Desktop Runtime)
           dotnet publish windows/NetPulse.csproj -c Release -r win-x64 --self-contained false `
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false `
-            -p:EnableCompressionInSingleFile=true -p:Version=$ver `
+            -p:EnableCompressionInSingleFile=false -p:Version=$ver `
             -o windows/publish-lite
           Copy-Item "windows/publish-lite/NetPulse.exe" "windows/publish-lite/NetPulse-Windows-Lite-$tag.exe"
 
-          mkdir -p windows/out | Out-Null
+          New-Item -ItemType Directory -Force -Path windows/out | Out-Null
           Copy-Item "windows/publish-standalone/NetPulse-Windows-Standalone-$tag.exe" windows/out/
           Copy-Item "windows/publish-lite/NetPulse-Windows-Lite-$tag.exe" windows/out/
           Get-ChildItem windows/out/ | Select-Object Name, Length
