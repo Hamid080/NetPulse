@@ -6,6 +6,17 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.4] — 2026-12-07
+
+### New: NetPulse for Windows (Standalone `.exe`)
+- **1:1 Windows Port (`windows/`, C# .NET 8 WinForms, standalone single-file `win-x64` `.exe`)**:
+  - **System Tray Live Icon**: Displays live Health `%`, `RD ms`, or `TCP ms` right in the Windows taskbar tray with color-coded status, red recording dot, live hover tooltip, and right-click **`Record | Refresh | Pause | Exit`** menu.
+  - **Same Core Engine**: Single-socket fresh `TCPing + TLS + HTTP HEAD`, 2-minute DNS cache, Iranian DNS sinkhole & DPI detection, log-logistic `0–100%` score, snappy 25s 3-stage warmup, silent 3-in-3s wake after Windows sleep, zero-power offline standby, and auto-refresh on network/VPN change.
+  - **Dark Dashboard**: Time-scaled 5-minute chart (`-5m / -3m / -1m / now`, micro-dots, dashed dividers, dynamic emerald `20p` bottom bracket), Session Recorder (`Min/Avg/P95/Max` + labels + `.md` export to Windows `Downloads`), Compare 4 Targets, Speed Burst & Exit IP, Normal vs Advanced modes, Start with Windows option, and GitHub Release update checker.
+  - **Dual Release CI**: Every tag now automatically publishes both `NetPulse-vX.Y.apk` (Android) and `NetPulse-Windows-vX.Y.exe` (Windows).
+
+---
+
 ## [v2.3] — 2026-12-07
 
 ### Improvements

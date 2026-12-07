@@ -63,14 +63,13 @@ Organized into 3 clean collapsible settings cards (collapsed by default):
 
 ## Installation & Building from Source
 
-- **Prebuilt APK**: Download the latest `NetPulse-vX.Y.Z.apk` from [GitHub Releases](https://github.com/Hamid080/NetPulse/releases/latest).
-- **Play Protect / Sideload Note**: Because NetPulse is an open-source app signed with a self-signed keystore and not distributed via the Google Play Store, Android/MIUI may show an *"Unrecognized developer"* warning on install. Tap **More details → Install anyway**.
+- **Android APK**: Download `NetPulse-vX.Y.apk` from [GitHub Releases](https://github.com/Hamid080/NetPulse/releases/latest).
+- **Windows Standalone `.exe`**: Download `NetPulse-Windows-vX.Y.exe` from [GitHub Releases](https://github.com/Hamid080/NetPulse/releases/latest) — single-file self-contained `win-x64` binary (no runtime install required). Minimizes to the Windows System Tray with a live icon, hover metrics, and right-click `Record | Refresh | Pause | Exit` menu.
+- **Play Protect / SmartScreen Note**: Because NetPulse is an open-source app with a self-signed certificate (Android) / unsigned binary (Windows), Android may prompt **More details → Install anyway** and Windows SmartScreen may prompt **More info → Run anyway**.
 - **Updating on MIUI / Android**: Tap **EXIT** inside the app before installing an updated APK so the package installer doesn't stall on the running foreground service.
 
-### Build Locally (Termux / Linux, zero Gradle)
-
-```bash
-./build.sh
-```
+### Build Locally
+- **Android (Termux / Linux, zero Gradle)**: `./build.sh`
+- **Windows (.NET 8 SDK)**: `dotnet publish windows/NetPulse.csproj -c Release -r win-x64 --self-contained true`
 
 `build.sh` auto-bumps `versionCode` / `versionName`, compiles with `aapt2`, `javac --release 11`, and `d8 --min-api 26`, 4-byte aligns `resources.arsc` + `classes.dex`, signs & verifies `build/NetPulse.apk`, and copies it to `/storage/emulated/0/Download/NetPulse.apk`.

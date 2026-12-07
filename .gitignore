@@ -1,5 +1,8 @@
 build/
 *.apk
 *.idsig
+windows/bin/
+windows/obj/
+windows/publish/
 *.keystore
 .DS_Store
