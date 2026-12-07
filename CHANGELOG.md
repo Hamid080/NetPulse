@@ -6,6 +6,14 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.3] — 2026-12-07
+
+### Improvements
+- **Dynamic 20-Probe Window Bracket on Live Chart**: Added a sleek emerald bottom range bracket (`|—— 20p ——|`) right above the time axis that dynamically tracks the active ≤20-probe rolling window driving live Score, Jitter, and Loss % (distinct from the gray vertical dashed Refresh/Resume divider).
+- **Unified Record / Refresh / Resume Warmup**: Starting a recording now resets cleanly and runs the exact same 3-stage warmup as Refresh & Resume (`Calculating 3…2…1` → `Normalising` 7s → silent 15s taper → steady), keeping live notification metrics and recording sessions aligned from probe #1.
+
+---
+
 ## [v2.2] — 2026-12-07
 
 ### Improvements

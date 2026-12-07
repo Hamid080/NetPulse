@@ -28,10 +28,10 @@ Standard ping apps often report `20 ms / Good` even when international HTTPS tra
 
 ## Live Chart & Session Recorder
 
-- **True Time-Scaled Live Latency Chart**: Plots TCPing (cyan) and Real Delay (amber) by exact timestamp over a 5-minute sliding window with dynamic relative X-axis ticks (`-5m`, `-3m`, `-1m`, `now`), tiny per-probe micro-dots, and vertical dashed dividers on Refresh / Resume / Network Switch.
+- **True Time-Scaled Live Latency Chart**: Plots TCPing (cyan) and Real Delay (amber) by exact timestamp over a 5-minute sliding window with dynamic relative X-axis ticks (`-5m`, `-3m`, `-1m`, `now`), tiny per-probe micro-dots, a dynamic emerald bottom range bracket (`20p`) tracking the active rolling window, and vertical dashed dividers on Refresh / Resume / Record / Network Switch.
 - **Session Recorder & Markdown Logs (Advanced Mode)**:
   - Start/stop recording from the app or directly from the notification shade (`Record` / `Stop Rec`), with a live `● REC` badge in the top bar and `🔴REC` indicator in the notification.
-  - Triggers a silent fast-probe ramp (`10 in 5s → 10 in 10s → steady`) and calculates **recording-only loss %** and averages independently from pre-recording rolling averages.
+  - Starts with the same clean 3-stage warmup as Refresh & Resume (`3s Calculating → 7s Normalising → 15s silent taper → steady`) so live metrics and the recorded session stay aligned from probe #1.
   - Stops with a summary popup showing local date/time, timezone, **`Min / Avg / P95 / Max` latency**, and an **optional label/note**; auto-saves any active recording on Exit; exports clean `.md` reports directly to Android's **Downloads** folder.
 
 ---

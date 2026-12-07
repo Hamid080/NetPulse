@@ -197,15 +197,14 @@ public final class NetMonitorService extends Service {
 
         if (ACTION_RECORD_TOGGLE.equals(action)) {
             if (!SessionRecorder.isRecording()) {
-                if (paused) {
-                    paused = false;
-                    LiveState.setStatus(true, false);
-                    syncSpeedLoop();
-                }
+                paused = false;
+                Prefs.setRunning(this, true);
+                LiveState.setStatus(true, false);
+                NetPulseTileService.requestRefresh(this);
+                syncSpeedLoop();
                 SessionRecorder.startRecording(Prefs.getTarget(this));
                 LiveState.notifyRecordingChanged(true, null);
-                startRecordingProbeRamp();
-                updateNotification(LiveState.getLatest(), true);
+                startWarmupCycle();
             } else {
                 SessionRecorder.SessionLog completed = SessionRecorder.stopRecording(this);
                 LiveState.notifyRecordingChanged(false, completed);
@@ -735,71 +734,6 @@ public final class NetMonitorService extends Service {
             int userInt = getTransportIntervalSec();
             if (screenOn && userInt > 5) {
                 // Stage 3 (silent, 15s): 3 probes every 5s (t = 15s, 20s, 25s), then steady loop
-                for (int k = 1; k <= 3; k++) {
-                    probeSchedule.add(scheduler.schedule(() -> {
-                        if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
-                        dispatchAsyncProbe(gen, false);
-                    }, k * 5000L, TimeUnit.MILLISECONDS));
-                }
-                probeSchedule.add(scheduler.schedule(() -> {
-                    if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
-                    if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
-                        screenOffPaused = true;
-                        needsRefreshOnScreenOn = true;
-                        return;
-                    }
-                    startSteadyLoop(gen, getActiveSteadyIntervalSec());
-                }, 15000L, TimeUnit.MILLISECONDS));
-            } else {
-                startSteadyLoop(gen, getActiveSteadyIntervalSec());
-            }
-        }, 10000L, TimeUnit.MILLISECONDS));
-    }
-
-    /**
-     * Silent fast-probe ramp when starting a recording:
-     *  - Does NOT reset the notification rolling window and shows NO Calculating/Normalising tags.
-     *  - Fires 6 probes in 3s (2/sec), then 7 probes in 7s (1/sec), then 3 probes in 15s (every 5s if interval > 5s),
-     *    then resumes steady interval — giving rich data & accurate recording-only loss % quickly.
-     */
-    private synchronized void startRecordingProbeRamp() {
-        if (!hasActiveInternetNetwork()) {
-            enterNoNetworkStandby();
-            return;
-        }
-        noNetworkStandby = false;
-        LiveState.setNoNetwork(false);
-
-        cancelProbeSchedule();
-        steadyProbeInFlight.set(false);
-        final long gen = prober.getGeneration();
-
-        // 6 probes in 3 seconds (every 500ms)
-        for (int i = 0; i < 6; i++) {
-            probeSchedule.add(scheduler.schedule(() -> {
-                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
-                dispatchAsyncProbe(gen, true);
-            }, i * 500L, TimeUnit.MILLISECONDS));
-        }
-
-        // 7 probes in next 7 seconds (every 1000ms)
-        for (int i = 0; i < 7; i++) {
-            probeSchedule.add(scheduler.schedule(() -> {
-                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
-                dispatchAsyncProbe(gen, false);
-            }, 3000L + (i * 1000L), TimeUnit.MILLISECONDS));
-        }
-
-        // At t = 10s: silent 15s taper (3x5s) if user interval > 5s, else straight to steady loop
-        probeSchedule.add(scheduler.schedule(() -> {
-            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
-            if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
-                screenOffPaused = true;
-                needsRefreshOnScreenOn = true;
-                return;
-            }
-            int userInt = getTransportIntervalSec();
-            if (screenOn && userInt > 5) {
                 for (int k = 1; k <= 3; k++) {
                     probeSchedule.add(scheduler.schedule(() -> {
                         if (paused || noNetworkStandby || prober.getGeneration() != gen) return;

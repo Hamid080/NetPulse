@@ -28,6 +28,8 @@ public final class SparklineView extends View {
     private final Paint tcpDotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint realDotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint failPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rangePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint rangeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public SparklineView(Context ctx) {
         super(ctx);
@@ -67,6 +69,16 @@ public final class SparklineView extends View {
 
         failPaint.setColor(0xFFEF4444); // red
         failPaint.setStyle(Paint.Style.FILL);
+
+        rangePaint.setColor(0xFF22C55E); // emerald green bracket for active <=20-probe rolling window
+        rangePaint.setStyle(Paint.Style.STROKE);
+        rangePaint.setStrokeWidth(1.5f * dp);
+        rangePaint.setStrokeCap(Paint.Cap.ROUND);
+
+        rangeTextPaint.setColor(0xFF4ADE80);
+        rangeTextPaint.setTextSize(9f * dp);
+        rangeTextPaint.setFakeBoldText(true);
+        rangeTextPaint.setTextAlign(Paint.Align.CENTER);
     }
 
     public void setSamples(List<ProbeResult> history) {
@@ -101,7 +113,7 @@ public final class SparklineView extends View {
         float padL = 38f * dp;
         float padR = 8f * dp;
         float padT = 10f * dp;
-        float padB = 20f * dp; // room for relative time labels
+        float padB = 30f * dp; // room for active 20p range bracket + relative time labels
 
         float chartW = Math.max(1f, w - padL - padR);
         float chartH = Math.max(1f, h - padT - padB);
@@ -272,6 +284,42 @@ public final class SparklineView extends View {
             if (tcpYs[i] >= 0f && (isEdge || (xs[i] - lastTcpDotX) >= minDotGap)) {
                 canvas.drawCircle(xs[i], tcpYs[i], dotRadius, tcpDotPaint);
                 lastTcpDotX = xs[i];
+            }
+        }
+
+        // Dynamic bottom range bracket showing the active <=20-probe rolling window
+        if (count >= 1) {
+            int startIdx = count - 1;
+            int activeCount = 1;
+            for (int j = count - 1; j > 0 && activeCount < 20; j--) {
+                if (visible.get(j).sessionBreak) break;
+                startIdx = j - 1;
+                activeCount++;
+            }
+            float x1 = xs[startIdx];
+            float x2 = xs[count - 1];
+            float bracketY = padT + chartH + 8f * dp;
+            float tickH = 3.5f * dp;
+            String tag = activeCount + "p";
+            float tagW = rangeTextPaint.measureText(tag) + 8f * dp;
+
+            // End ticks (pointing up toward the chart)
+            canvas.drawLine(x1, bracketY - tickH, x1, bracketY, rangePaint);
+            canvas.drawLine(x2, bracketY - tickH, x2, bracketY, rangePaint);
+
+            float spanX = x2 - x1;
+            if (spanX >= tagW + 6f * dp) {
+                float midX = (x1 + x2) * 0.5f;
+                canvas.drawLine(x1, bracketY, midX - tagW * 0.5f, bracketY, rangePaint);
+                canvas.drawLine(midX + tagW * 0.5f, bracketY, x2, bracketY, rangePaint);
+                rangeTextPaint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(tag, midX, bracketY + 3f * dp, rangeTextPaint);
+            } else {
+                if (spanX > 1f) {
+                    canvas.drawLine(x1, bracketY, x2, bracketY, rangePaint);
+                }
+                rangeTextPaint.setTextAlign(Paint.Align.RIGHT);
+                canvas.drawText(tag, Math.max(padL + 18f * dp, x1 - 4f * dp), bracketY + 3f * dp, rangeTextPaint);
             }
         }
     }
