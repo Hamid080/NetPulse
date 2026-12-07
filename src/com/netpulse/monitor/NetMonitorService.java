@@ -508,19 +508,53 @@ public final class NetMonitorService extends Service {
 
         syncSpeedLoop();
         String policy = Prefs.getEffectiveScreenOffMode(this);
-        if (screenOffPaused || needsRefreshOnScreenOn) {
+        if (screenOffPaused || needsRefreshOnScreenOn || !Prefs.SCREEN_OFF_KEEP.equals(policy)) {
             screenOffPaused = false;
             needsRefreshOnScreenOn = false;
-            startWarmupCycle();
-        } else if (!Prefs.SCREEN_OFF_KEEP.equals(policy)) {
-            long gen = prober.getGeneration();
-            cancelProbeSchedule();
-            steadyProbeInFlight.set(false);
-            dispatchAsyncProbe(gen, false);
-            startSteadyLoop(gen, getTransportIntervalSec());
+            startScreenOnQuickResume();
         } else {
             updateNotification(LiveState.getLatest(), true);
         }
+    }
+
+    /**
+     * Silent quick wake on screen unlock:
+     *  - No Calculating / Normalising tags.
+     *  - Fires 3 probes in 3 seconds (t = 0s, 1s, 2s), then immediately enters
+     *    the user's steady Wi-Fi / Mobile (4G/5G) probe interval.
+     */
+    private synchronized void startScreenOnQuickResume() {
+        cancelProbeSchedule();
+        steadyProbeInFlight.set(false);
+
+        if (!hasActiveInternetNetwork()) {
+            enterNoNetworkStandby();
+            return;
+        }
+        noNetworkStandby = false;
+        LiveState.setNoNetwork(false);
+        LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
+
+        final long gen = prober.resetWindow();
+
+        // 3 readings in 3 seconds (0s, 1s, 2s)
+        for (int i = 0; i < 3; i++) {
+            probeSchedule.add(scheduler.schedule(() -> {
+                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                dispatchAsyncProbe(gen, false);
+            }, i * 1000L, TimeUnit.MILLISECONDS));
+        }
+
+        // At t = 3s: switch straight to user's steady Wi-Fi / Mobile interval
+        probeSchedule.add(scheduler.schedule(() -> {
+            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+            if (!screenOn && Prefs.SCREEN_OFF_OFF.equals(Prefs.getEffectiveScreenOffMode(this))) {
+                screenOffPaused = true;
+                needsRefreshOnScreenOn = true;
+                return;
+            }
+            startSteadyLoop(gen, getActiveSteadyIntervalSec());
+        }, 3000L, TimeUnit.MILLISECONDS));
     }
 
     private int getTransportIntervalSec() {

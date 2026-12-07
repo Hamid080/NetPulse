@@ -6,6 +6,13 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.1] — 2026-12-07
+
+### Improvements
+- **Instant Screen-On Wake**: Unlocking your phone after screen-off now skips the `Calculating` and `Normalising` warmup tags — it silently takes **3 quick readings in 3 seconds** and immediately transitions to your configured Wi-Fi (`10s`) or Mobile 4G/5G (`15s`) probe interval.
+
+---
+
 ## [v2.0] — 2026-12-07
 
 Major milestone release consolidating all battery, diagnostic, charting, and UI refinements into a clean, lightweight (~169 KB) daily-driver monitor.
