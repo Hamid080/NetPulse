@@ -9,9 +9,9 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>NetPulse</AssemblyName>
     <RootNamespace>NetPulse</RootNamespace>
-    <Version>2.4</Version>
-    <FileVersion>2.4.0.0</FileVersion>
-    <AssemblyVersion>2.4.0.0</AssemblyVersion>
+    <Version>2.5</Version>
+    <FileVersion>2.5.0.0</FileVersion>
+    <AssemblyVersion>2.5.0.0</AssemblyVersion>
     <Product>NetPulse</Product>
     <Description>Lightweight native network quality, TCPing, Real Delay, and speed monitor</Description>
 

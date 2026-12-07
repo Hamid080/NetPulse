@@ -6,6 +6,17 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.5] — 2026-12-07
+
+### Windows UI Overhaul, Metric Tile Fix & Lite Build
+- **Fixed Real-Time Metric Tiles in Windows App**: `TCPing`, `Real Delay`, `Jitter`, and `Loss` inside the Windows dashboard now use responsive High-DPI-safe `AutoSize` layouts so live readings always render clearly at 100%–200% Windows scaling.
+- **Sleek Modern Dark UI Redesign**: Replaced raw WinForms panels/buttons with custom anti-aliased `RoundedCard`, `ModernButton` (smooth hover/active states), proportional edge-to-edge `TableLayoutPanel` grids, and a dark System Tray context menu renderer.
+- **Two Windows Builds on Every Release**:
+  - `NetPulse-Windows-Standalone-v2.5.exe` — self-contained single-file `win-x64` (zero installs needed).
+  - `NetPulse-Windows-Lite-v2.5.exe` — tiny ~300 KB framework-dependent `win-x64` build (uses .NET 8 Desktop Runtime).
+
+---
+
 ## [v2.4] — 2026-12-07
 
 ### New: NetPulse for Windows (Standalone `.exe`)

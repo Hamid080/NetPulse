@@ -122,23 +122,36 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Build single-file NetPulse Windows .exe
+      - name: Build Standalone & Lite NetPulse Windows .exe
         shell: pwsh
         run: |
           $tag = "${{ needs.build-android.outputs.tag }}"
           $ver = "${{ needs.build-android.outputs.version }}"
+
+          # 1. Standalone self-contained .exe (zero runtime install required)
           dotnet publish windows/NetPulse.csproj -c Release -r win-x64 --self-contained true `
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true -p:Version=$ver `
-            -o windows/publish
-          Copy-Item "windows/publish/NetPulse.exe" "windows/publish/NetPulse-Windows-$tag.exe"
-          Get-Item "windows/publish/NetPulse-Windows-$tag.exe" | Select-Object Name, Length
+            -o windows/publish-standalone
+          Copy-Item "windows/publish-standalone/NetPulse.exe" "windows/publish-standalone/NetPulse-Windows-Standalone-$tag.exe"
 
-      - name: Upload Windows artifact
+          # 2. Lite framework-dependent .exe (~300 KB, requires .NET 8 Desktop Runtime)
+          dotnet publish windows/NetPulse.csproj -c Release -r win-x64 --self-contained false `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false `
+            -p:EnableCompressionInSingleFile=true -p:Version=$ver `
+            -o windows/publish-lite
+          Copy-Item "windows/publish-lite/NetPulse.exe" "windows/publish-lite/NetPulse-Windows-Lite-$tag.exe"
+
+          mkdir -p windows/out | Out-Null
+          Copy-Item "windows/publish-standalone/NetPulse-Windows-Standalone-$tag.exe" windows/out/
+          Copy-Item "windows/publish-lite/NetPulse-Windows-Lite-$tag.exe" windows/out/
+          Get-ChildItem windows/out/ | Select-Object Name, Length
+
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: windows-exe
-          path: windows/publish/NetPulse-Windows-${{ needs.build-android.outputs.tag }}.exe
+          name: windows-exes
+          path: windows/out/*.exe
 
   publish-release:
     runs-on: ubuntu-latest
@@ -181,4 +194,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/NetPulse-${{ needs.build-android.outputs.tag }}.apk
-            dist/NetPulse-Windows-${{ needs.build-android.outputs.tag }}.exe
+            dist/NetPulse-Windows-Standalone-${{ needs.build-android.outputs.tag }}.exe
+            dist/NetPulse-Windows-Lite-${{ needs.build-android.outputs.tag }}.exe

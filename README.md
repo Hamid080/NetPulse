@@ -64,7 +64,9 @@ Organized into 3 clean collapsible settings cards (collapsed by default):
 ## Installation & Building from Source
 
 - **Android APK**: Download `NetPulse-vX.Y.apk` from [GitHub Releases](https://github.com/Hamid080/NetPulse/releases/latest).
-- **Windows Standalone `.exe`**: Download `NetPulse-Windows-vX.Y.exe` from [GitHub Releases](https://github.com/Hamid080/NetPulse/releases/latest) — single-file self-contained `win-x64` binary (no runtime install required). Minimizes to the Windows System Tray with a live icon, hover metrics, and right-click `Record | Refresh | Pause | Exit` menu.
+- **Windows Builds**: Download from [GitHub Releases](https://github.com/Hamid080/NetPulse/releases/latest):
+  - **`NetPulse-Windows-Standalone-vX.Y.exe`** — single-file self-contained `win-x64` binary (no runtime install required).
+  - **`NetPulse-Windows-Lite-vX.Y.exe`** — ultra-lightweight (~300 KB) `win-x64` binary (uses the installed .NET 8 Desktop Runtime).
 - **Play Protect / SmartScreen Note**: Because NetPulse is an open-source app with a self-signed certificate (Android) / unsigned binary (Windows), Android may prompt **More details → Install anyway** and Windows SmartScreen may prompt **More info → Run anyway**.
 - **Updating on MIUI / Android**: Tap **EXIT** inside the app before installing an updated APK so the package installer doesn't stall on the running foreground service.
 

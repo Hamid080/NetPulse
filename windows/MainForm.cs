@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Drawing;
-using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -13,9 +12,12 @@ public sealed class MainForm : Form
 
     private static readonly Color BgRoot = Color.FromArgb(0x0B, 0x0F, 0x17);
     private static readonly Color BgCard = Color.FromArgb(0x13, 0x1B, 0x2E);
-    private static readonly Color BgInput = Color.FromArgb(0x0F, 0x17, 0x2A);
+    private static readonly Color BgTile = Color.FromArgb(0x0F, 0x17, 0x2A);
     private static readonly Color BgBtn = Color.FromArgb(0x1E, 0x29, 0x3B);
-    private static readonly Color BorderSubtle = Color.FromArgb(0x27, 0x34, 0x4A);
+    private static readonly Color BgBtnHover = Color.FromArgb(0x28, 0x37, 0x4E);
+    private static readonly Color BgActive = Color.FromArgb(0x02, 0x84, 0xC7);
+    private static readonly Color BgActiveHover = Color.FromArgb(0x03, 0x99, 0xE2);
+    private static readonly Color BorderSubtle = Color.FromArgb(0x24, 0x32, 0x49);
     private static readonly Color FgPrimary = Color.FromArgb(0xF8, 0xFA, 0xFC);
     private static readonly Color FgSecondary = Color.FromArgb(0x94, 0xA3, 0xB8);
     private static readonly Color FgMuted = Color.FromArgb(0x64, 0x74, 0x8B);
@@ -38,8 +40,8 @@ public sealed class MainForm : Form
 
     // Header & Hero
     private Label _lblTransport = null!;
-    private Button _btnTopRecBadge = null!;
-    private Button _btnAppMode = null!;
+    private ModernButton _btnTopRecBadge = null!;
+    private ModernButton _btnAppMode = null!;
     private Label _lblScore = null!;
     private Label _lblGrade = null!;
     private Label _lblSpeed = null!;
@@ -48,44 +50,45 @@ public sealed class MainForm : Form
     private Label _lblRdVal = null!;
     private Label _lblJitVal = null!;
     private Label _lblLossVal = null!;
-    private Button _btnPause = null!;
-    private Button _btnRecordTop = null!;
+    private ModernButton _btnPause = null!;
+    private ModernButton _btnRecordTop = null!;
+    private TableLayoutPanel _actionRow = null!;
     private SparklineControl _chart = null!;
 
     // Speed Burst & Exit IP
-    private Panel _toolsBody = null!;
-    private Button _btnToolsHeader = null!;
+    private TableLayoutPanel _toolsBody = null!;
+    private ModernButton _btnToolsHeader = null!;
     private Label _lblDiagOutput = null!;
-    private Button _btnCheckIp = null!;
-    private Button _btnDlBurst = null!;
-    private Button _btnUlBurst = null!;
-    private readonly List<Button> _burstBtns = [];
+    private ModernButton _btnCheckIp = null!;
+    private ModernButton _btnDlBurst = null!;
+    private ModernButton _btnUlBurst = null!;
+    private readonly List<ModernButton> _burstBtns = [];
     private readonly int[] _burstSizes = [1, 3, 5, 10, 25, 50];
 
     // Session Recorder & Saved Logs
-    private Panel _sessionCard = null!;
+    private RoundedCard _sessionCard = null!;
     private Label _lblRecStatus = null!;
-    private Button _btnRecToggle = null!;
-    private FlowLayoutPanel _savedLogsPanel = null!;
+    private ModernButton _btnRecToggle = null!;
+    private TableLayoutPanel _savedLogsTable = null!;
 
     // Normal vs Advanced settings containers
-    private Panel _normalCard = null!;
-    private Panel _proGroup = null!;
-    private Button _btnNormSpdOn = null!, _btnNormSpdOff = null!;
-    private Button _btnNormBootOn = null!, _btnNormBootOff = null!;
+    private RoundedCard _normalCard = null!;
+    private TableLayoutPanel _proGroup = null!;
+    private ModernButton _btnNormSpdOn = null!, _btnNormSpdOff = null!;
+    private ModernButton _btnNormBootOn = null!, _btnNormBootOff = null!;
 
     // Advanced controls
     private TextBox _txtTarget = null!;
-    private Button _btnModeFull = null!, _btnModeTcp = null!;
-    private readonly List<Button> _intervalBtns = [];
+    private ModernButton _btnModeFull = null!, _btnModeTcp = null!;
+    private readonly List<ModernButton> _intervalBtns = [];
     private readonly int[] _intervals = [2, 5, 10, 15, 30];
-    private Button _btnIconScore = null!, _btnIconRd = null!, _btnIconTcp = null!;
-    private Button _btnShowTcp = null!, _btnShowRd = null!, _btnShowJit = null!, _btnShowLoss = null!;
-    private Button _btnMetAvg1 = null!, _btnMetAvg2 = null!, _btnMetAvg3 = null!;
-    private Button _btnSpdTot = null!, _btnSpdSep = null!, _btnSpdOff = null!;
-    private Button _btnSpdAvg1 = null!, _btnSpdAvg2 = null!, _btnSpdAvg3 = null!;
-    private Button _btnAutoRefOn = null!, _btnAutoRefOff = null!;
-    private Button _btnBootOn = null!, _btnBootOff = null!;
+    private ModernButton _btnIconScore = null!, _btnIconRd = null!, _btnIconTcp = null!;
+    private ModernButton _btnShowTcp = null!, _btnShowRd = null!, _btnShowJit = null!, _btnShowLoss = null!;
+    private ModernButton _btnMetAvg1 = null!, _btnMetAvg2 = null!, _btnMetAvg3 = null!;
+    private ModernButton _btnSpdTot = null!, _btnSpdSep = null!, _btnSpdOff = null!;
+    private ModernButton _btnSpdAvg1 = null!, _btnSpdAvg2 = null!, _btnSpdAvg3 = null!;
+    private ModernButton _btnAutoRefOn = null!, _btnAutoRefOff = null!;
+    private ModernButton _btnBootOn = null!, _btnBootOff = null!;
 
     public MainForm(bool startMinimized)
     {
@@ -93,18 +96,25 @@ public sealed class MainForm : Form
         _engine = new MonitorEngine(_prefs);
         _versionName = Assembly.GetExecutingAssembly().GetName().Version is Version v
             ? $"{v.Major}.{v.Minor}"
-            : "2.4";
+            : "2.5";
 
         Text = $"NetPulse v{_versionName}";
-        Size = new Size(540, 820);
-        MinimumSize = new Size(460, 620);
+        Size = new Size(580, 840);
+        MinimumSize = new Size(500, 620);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = BgRoot;
         ForeColor = FgPrimary;
         Font = new Font("Segoe UI", 9.5f);
+        DoubleBuffered = true;
 
-        // System Tray Menu
-        var trayMenu = new ContextMenuStrip();
+        // Dark System Tray Menu
+        var trayMenu = new ContextMenuStrip
+        {
+            Renderer = new DarkMenuRenderer(),
+            BackColor = BgCard,
+            ForeColor = FgPrimary,
+            ShowImageMargin = false
+        };
         trayMenu.Items.Add("Open Dashboard", null, (_, _) => ShowDashboard());
         trayMenu.Items.Add(new ToolStripSeparator());
         _miRecord = new ToolStripMenuItem("Record", null, (_, _) => _engine.ToggleRecording());
@@ -229,35 +239,73 @@ public sealed class MainForm : Form
 
     private void BuildUi()
     {
-        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = BgRoot, Padding = new Padding(12) };
+        var scroll = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = BgRoot,
+            Padding = new Padding(14, 10, 14, 14)
+        };
         Controls.Add(scroll);
 
-        var stack = new FlowLayoutPanel
+        var root = new TableLayoutPanel
         {
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
+            ColumnCount = 1,
+            RowCount = 0,
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgRoot,
-            Width = 490
+            Padding = new Padding(0, 0, 4, 8)
         };
-        scroll.Controls.Add(stack);
-        scroll.Resize += (_, _) =>
-        {
-            int targetW = Math.Max(420, scroll.ClientSize.Width - 28);
-            stack.Width = targetW;
-            foreach (Control c in stack.Controls) c.Width = targetW;
-        };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        scroll.Controls.Add(root);
 
-        // --- TOP BAR ---
-        var topBar = MakeRowPanel(490, 34);
-        var lblTitle = new Label { Text = "NetPulse", Font = new Font("Segoe UI", 14f, FontStyle.Bold), ForeColor = FgPrimary, AutoSize = true, Padding = new Padding(0, 2, 8, 0) };
-        _lblTransport = new Label { Text = _engine.CachedTransport, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = AccentCyan, BackColor = BgCard, AutoSize = true, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(0, 4, 6, 0) };
-        _btnTopRecBadge = MakePillButton("● REC 00:00", AccentRed, Color.White, 8.5f);
+        // ============================================================
+        // 1. TOP BAR
+        // ============================================================
+        var topBar = new TableLayoutPanel
+        {
+            ColumnCount = 5,
+            RowCount = 1,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            BackColor = BgRoot,
+            Margin = new Padding(0, 0, 0, 10)
+        };
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Title
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f)); // Transport (left-aligned spacer)
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // REC
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Mode
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // EXIT
+
+        var lblTitle = new Label
+        {
+            Text = "NetPulse",
+            Font = new Font("Segoe UI", 15f, FontStyle.Bold),
+            ForeColor = FgPrimary,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 2, 10, 2)
+        };
+        _lblTransport = new Label
+        {
+            Text = _engine.CachedTransport,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            ForeColor = AccentCyan,
+            BackColor = BgCard,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Padding = new Padding(9, 4, 9, 4),
+            Margin = new Padding(0, 4, 8, 2)
+        };
+        _btnTopRecBadge = MakePillButton("● REC 00:00", AccentRed, Color.FromArgb(0xDC, 0x26, 0x26), Color.White, 92);
         _btnTopRecBadge.Visible = false;
+        _btnTopRecBadge.Margin = new Padding(0, 1, 6, 1);
         _btnTopRecBadge.Click += (_, _) => _engine.ToggleRecording();
 
-        _btnAppMode = MakePillButton("Advanced", BgBtn, AccentCyan, 8.5f);
+        _btnAppMode = MakePillButton("Advanced", BgBtn, BgBtnHover, AccentCyan, 88);
+        _btnAppMode.Margin = new Padding(0, 1, 6, 1);
         _btnAppMode.Click += (_, _) =>
         {
             _prefs.AppMode = _prefs.IsProMode ? AppPrefs.APP_MODE_NORMAL : AppPrefs.APP_MODE_PRO;
@@ -266,281 +314,399 @@ public sealed class MainForm : Form
             _engine.NotifyDisplayPrefsChanged();
         };
 
-        var btnExit = MakePillButton("EXIT", Color.FromArgb(0x3B, 0x16, 0x1E), Color.FromArgb(0xF8, 0x71, 0x71), 8.5f);
+        var btnExit = MakePillButton("EXIT", Color.FromArgb(0x3B, 0x16, 0x1E), Color.FromArgb(0x52, 0x1D, 0x28), Color.FromArgb(0xF8, 0x71, 0x71), 62);
+        btnExit.BorderColor = Color.FromArgb(0x5B, 0x23, 0x2E);
+        btnExit.Margin = new Padding(0, 1, 0, 1);
         btnExit.Click += (_, _) => ExitApp();
 
-        topBar.Controls.AddRange([lblTitle, _lblTransport, _btnTopRecBadge, _btnAppMode, btnExit]);
-        stack.Controls.Add(topBar);
+        topBar.Controls.Add(lblTitle, 0, 0);
+        topBar.Controls.Add(_lblTransport, 1, 0);
+        topBar.Controls.Add(_btnTopRecBadge, 2, 0);
+        topBar.Controls.Add(_btnAppMode, 3, 0);
+        topBar.Controls.Add(btnExit, 4, 0);
+        AddStackRow(root, topBar);
 
-        // --- HERO CARD ---
-        var hero = MakeCard(490);
-        var heroTop = MakeRowPanel(460, 48);
-        _lblScore = new Label { Text = "--%", Font = new Font("Segoe UI", 26f, FontStyle.Bold), ForeColor = AccentCyan, AutoSize = true };
-        _lblGrade = new Label { Text = "STARTING", Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = BgRoot, BackColor = AccentCyan, AutoSize = true, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(10, 14, 10, 0) };
-        _lblSpeed = new Label { Text = "↕ 0", Font = new Font("Consolas", 11f, FontStyle.Bold), ForeColor = FgPrimary, AutoSize = true, Margin = new Padding(8, 15, 0, 0) };
-        heroTop.Controls.AddRange([_lblScore, _lblGrade, _lblSpeed]);
-        hero.Controls.Add(heroTop);
+        // ============================================================
+        // 2. HERO CARD (Score, Grade, Live Speed, 4 Metric Tiles, Actions)
+        // ============================================================
+        var (heroCard, heroBody) = MakeCardContainer();
 
-        _lblTargetInfo = new Label { Text = _prefs.Target, Font = new Font("Segoe UI", 8.5f), ForeColor = FgMuted, AutoSize = true, Margin = new Padding(2, 0, 0, 8) };
-        hero.Controls.Add(_lblTargetInfo);
+        var heroTop = new TableLayoutPanel
+        {
+            ColumnCount = 3,
+            RowCount = 1,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 2)
+        };
+        heroTop.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        heroTop.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        heroTop.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-        var metricsGrid = new TableLayoutPanel { ColumnCount = 4, RowCount = 1, Width = 460, Height = 56, BackColor = BgCard };
+        _lblScore = new Label
+        {
+            Text = "--%",
+            Font = new Font("Segoe UI", 28f, FontStyle.Bold),
+            ForeColor = AccentCyan,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 0, 10, 0)
+        };
+        _lblGrade = new Label
+        {
+            Text = "STARTING",
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            ForeColor = BgRoot,
+            BackColor = AccentCyan,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Padding = new Padding(9, 4, 9, 4),
+            Margin = new Padding(0, 14, 10, 0)
+        };
+        _lblSpeed = new Label
+        {
+            Text = "↕ 0",
+            Font = new Font("Consolas", 11f, FontStyle.Bold),
+            ForeColor = FgPrimary,
+            BackColor = BgTile,
+            AutoSize = true,
+            Anchor = AnchorStyles.Right,
+            Padding = new Padding(10, 5, 10, 5),
+            Margin = new Padding(0, 11, 0, 0)
+        };
+        heroTop.Controls.Add(_lblScore, 0, 0);
+        heroTop.Controls.Add(_lblGrade, 1, 0);
+        heroTop.Controls.Add(_lblSpeed, 2, 0);
+        AddStackRow(heroBody, heroTop);
+
+        _lblTargetInfo = new Label
+        {
+            Text = _prefs.Target,
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = FgMuted,
+            AutoSize = true,
+            Margin = new Padding(2, 0, 0, 10)
+        };
+        AddStackRow(heroBody, _lblTargetInfo);
+
+        // 4 Crisp, AutoSize, High-DPI-Safe Metric Tiles
+        var metricsGrid = new TableLayoutPanel
+        {
+            ColumnCount = 4,
+            RowCount = 1,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 10)
+        };
         for (int i = 0; i < 4; i++) metricsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
-        metricsGrid.Controls.Add(MakeMetricTile("TCPing", AccentCyan, out _lblTcpVal), 0, 0);
-        metricsGrid.Controls.Add(MakeMetricTile("Real Delay", AccentAmber, out _lblRdVal), 1, 0);
-        metricsGrid.Controls.Add(MakeMetricTile("Jitter", FgPrimary, out _lblJitVal), 2, 0);
-        metricsGrid.Controls.Add(MakeMetricTile("Loss", AccentRed, out _lblLossVal), 3, 0);
-        hero.Controls.Add(metricsGrid);
+        metricsGrid.Controls.Add(MakeMetricTile("TCPing", AccentCyan, out _lblTcpVal, isFirst: true, isLast: false), 0, 0);
+        metricsGrid.Controls.Add(MakeMetricTile("Real Delay", AccentAmber, out _lblRdVal, isFirst: false, isLast: false), 1, 0);
+        metricsGrid.Controls.Add(MakeMetricTile("Jitter", FgPrimary, out _lblJitVal, isFirst: false, isLast: false), 2, 0);
+        metricsGrid.Controls.Add(MakeMetricTile("Loss", AccentRed, out _lblLossVal, isFirst: false, isLast: true), 3, 0);
+        AddStackRow(heroBody, metricsGrid);
 
-        var actionRow = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, Width = 460, Height = 36, Margin = new Padding(0, 10, 0, 0) };
-        for (int i = 0; i < 3; i++) actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-        var btnRefresh = MakeFullButton("↻ Refresh", BgBtn, AccentCyan);
+        // Action Buttons Row
+        var btnRefresh = MakeGridButton("↻ Refresh", BgBtn, AccentCyan);
         btnRefresh.Click += (_, _) => _engine.Refresh();
-        _btnPause = MakeFullButton("⏸ Pause", BgBtn, FgPrimary);
+        _btnPause = MakeGridButton("⏸ Pause", BgBtn, FgPrimary);
         _btnPause.Click += (_, _) => _engine.TogglePause();
-        _btnRecordTop = MakeFullButton("● Record", BgBtn, AccentRed);
+        _btnRecordTop = MakeGridButton("● Record", BgBtn, AccentRed);
         _btnRecordTop.Click += (_, _) => _engine.ToggleRecording();
-        actionRow.Controls.Add(btnRefresh, 0, 0);
-        actionRow.Controls.Add(_btnPause, 1, 0);
-        actionRow.Controls.Add(_btnRecordTop, 2, 0);
-        hero.Controls.Add(actionRow);
-        stack.Controls.Add(hero);
+        _actionRow = MakeButtonGrid(btnRefresh, _btnPause, _btnRecordTop);
+        _actionRow.Margin = new Padding(0);
+        AddStackRow(heroBody, _actionRow);
 
-        // --- LIVE CHART CARD ---
-        var chartCard = MakeCard(490);
-        var chartHeader = new Label { Text = "Live Latency (5-min window)   •   Cyan: TCPing   Amber: RD   Green: 20p window", Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = FgSecondary, AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
-        _chart = new SparklineControl { Width = 460, Height = 155 };
-        chartCard.Controls.Add(chartHeader);
-        chartCard.Controls.Add(_chart);
-        stack.Controls.Add(chartCard);
+        AddStackRow(root, heroCard);
 
-        // --- SPEED BURST & EXIT IP CARD ---
-        var toolsCard = MakeCard(490);
-        _btnToolsHeader = MakeSectionHeader("Speed Burst & Exit IP ▸");
+        // ============================================================
+        // 3. LIVE LATENCY CHART CARD
+        // ============================================================
+        var (chartCard, chartBody) = MakeCardContainer();
+        var chartHdr = new Label
+        {
+            Text = "Live Latency (5-min window)   •   Cyan: TCPing   Amber: RD   Green: 20p window",
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            ForeColor = FgSecondary,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 8)
+        };
+        _chart = new SparklineControl
+        {
+            Dock = DockStyle.Top,
+            Height = 165,
+            Margin = new Padding(0)
+        };
+        AddStackRow(chartBody, chartHdr);
+        AddStackRow(chartBody, _chart);
+        AddStackRow(root, chartCard);
+
+        // ============================================================
+        // 4. SPEED BURST & EXIT IP CARD
+        // ============================================================
+        var (toolsCard, toolsWrap) = MakeCardContainer();
+        _btnToolsHeader = MakeCollapseHeader("Speed Burst & Exit IP ▸");
         _btnToolsHeader.Click += (_, _) =>
         {
+            if (_prefs.IsProMode) return;
             _toolsExpandedInNormal = !_toolsExpandedInNormal;
             _toolsBody.Visible = _toolsExpandedInNormal;
             _btnToolsHeader.Text = _toolsExpandedInNormal ? "Speed Burst & Exit IP ▾" : "Speed Burst & Exit IP ▸";
         };
-        toolsCard.Controls.Add(_btnToolsHeader);
+        AddStackRow(toolsWrap, _btnToolsHeader);
 
-        _toolsBody = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Width = 460, BackColor = BgCard };
-        var burstRow = MakeRowPanel(460, 32);
+        _toolsBody = MakeInnerStack();
+        _toolsBody.Margin = new Padding(0, 8, 0, 0);
+
+        var burstRowBtns = new List<ModernButton>();
         foreach (int mb in _burstSizes)
         {
-            var b = MakeChoiceButton($"{mb}MB");
+            var b = MakeGridButton($"{mb}MB", BgTile, FgSecondary);
+            b.Height = 30;
             b.Click += (_, _) => { _prefs.BurstMb = mb; _prefs.Save(); RefreshConfigButtons(); };
             _burstBtns.Add(b);
-            burstRow.Controls.Add(b);
+            burstRowBtns.Add(b);
         }
-        _toolsBody.Controls.Add(burstRow);
+        AddStackRow(_toolsBody, MakeButtonGrid(burstRowBtns.ToArray()));
 
-        var diagBtns = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, Width = 460, Height = 34, Margin = new Padding(0, 6, 0, 6) };
-        for (int i = 0; i < 3; i++) diagBtns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
-        _btnDlBurst = MakeFullButton("↓ Download (3MB)", BgBtn, AccentGreen);
+        _btnDlBurst = MakeGridButton("↓ Download (3MB)", BgBtn, AccentGreen);
         _btnDlBurst.Click += async (_, _) => await RunDiagAsync(() => NetworkProber.RunDownloadBurstAsync(_prefs.BurstMb), $"Running {_prefs.BurstMb}MB download burst…");
-        _btnUlBurst = MakeFullButton("↑ Upload (3MB)", BgBtn, AccentAmber);
+        _btnUlBurst = MakeGridButton("↑ Upload (3MB)", BgBtn, AccentAmber);
         _btnUlBurst.Click += async (_, _) => await RunDiagAsync(() => NetworkProber.RunUploadBurstAsync(_prefs.BurstMb), $"Running {_prefs.BurstMb}MB upload burst…");
-        _btnCheckIp = MakeFullButton("🌐 Exit IP", BgBtn, AccentCyan);
+        _btnCheckIp = MakeGridButton("🌐 Exit IP", BgBtn, AccentCyan);
         _btnCheckIp.Click += async (_, _) => await RunDiagAsync(() => NetworkProber.CheckPublicIpAndVpnAsync(), "Checking exit IP & Mullvad status…");
-        diagBtns.Controls.Add(_btnDlBurst, 0, 0);
-        diagBtns.Controls.Add(_btnUlBurst, 1, 0);
-        diagBtns.Controls.Add(_btnCheckIp, 2, 0);
-        _toolsBody.Controls.Add(diagBtns);
+        AddStackRow(_toolsBody, MakeButtonGrid(_btnDlBurst, _btnUlBurst, _btnCheckIp));
 
-        _lblDiagOutput = new Label { Text = "Tap a diagnostic button to run a one-shot test.", Font = new Font("Consolas", 8.5f), ForeColor = FgSecondary, BackColor = BgInput, AutoSize = true, MinimumSize = new Size(460, 36), MaximumSize = new Size(460, 0), Padding = new Padding(8) };
-        _toolsBody.Controls.Add(_lblDiagOutput);
-        toolsCard.Controls.Add(_toolsBody);
-        stack.Controls.Add(toolsCard);
+        var diagBox = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 8, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 8, 10, 8), Margin = new Padding(0, 2, 0, 0) };
+        _lblDiagOutput = new Label
+        {
+            Text = "Tap a diagnostic button to run a one-shot test.",
+            Font = new Font("Consolas", 8.5f),
+            ForeColor = FgSecondary,
+            BackColor = BgTile,
+            Dock = DockStyle.Top,
+            AutoSize = true
+        };
+        diagBox.Controls.Add(_lblDiagOutput);
+        AddStackRow(_toolsBody, diagBox);
 
-        // --- SESSION RECORDER & SAVED LOGS (Advanced, placed above settings) ---
-        _sessionCard = MakeCard(490);
-        _sessionCard.Controls.Add(new Label { Text = "Session Recorder & Logs", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = AccentCyan, AutoSize = true, Margin = new Padding(0, 0, 0, 6) });
-        var recRow = MakeRowPanel(460, 34);
-        _lblRecStatus = new Label { Text = "Idle • Ready to record", Font = new Font("Segoe UI", 9f), ForeColor = FgSecondary, AutoSize = true, Padding = new Padding(0, 6, 10, 0) };
-        _btnRecToggle = MakePillButton("● Start Recording", Color.FromArgb(0x7F, 0x1D, 0x1D), Color.White, 9f);
+        AddStackRow(toolsWrap, _toolsBody);
+        AddStackRow(root, toolsCard);
+
+        // ============================================================
+        // 5. SESSION RECORDER & SAVED LOGS (Advanced, above settings)
+        // ============================================================
+        var (sessCard, sessBody) = MakeCardContainer();
+        _sessionCard = sessCard;
+        AddStackRow(sessBody, new Label { Text = "Session Recorder & Logs", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = AccentCyan, AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
+
+        var recRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Top, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 8) };
+        recRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        recRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        _btnRecToggle = MakePillButton("● Start Recording", Color.FromArgb(0x7F, 0x1D, 0x1D), Color.FromArgb(0x99, 0x1B, 0x1B), Color.White, 148);
+        _btnRecToggle.BorderColor = AccentRed;
         _btnRecToggle.Click += (_, _) => _engine.ToggleRecording();
-        recRow.Controls.AddRange([_btnRecToggle, _lblRecStatus]);
-        _sessionCard.Controls.Add(recRow);
+        _lblRecStatus = new Label { Text = "Idle • Ready to record", Font = new Font("Segoe UI", 9f), ForeColor = FgSecondary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(12, 8, 0, 0) };
+        recRow.Controls.Add(_btnRecToggle, 0, 0);
+        recRow.Controls.Add(_lblRecStatus, 1, 0);
+        AddStackRow(sessBody, recRow);
 
-        _savedLogsPanel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Width = 460, BackColor = BgCard, Margin = new Padding(0, 8, 0, 0) };
-        _sessionCard.Controls.Add(_savedLogsPanel);
-        stack.Controls.Add(_sessionCard);
+        _savedLogsTable = MakeInnerStack();
+        AddStackRow(sessBody, _savedLogsTable);
+        AddStackRow(root, _sessionCard);
 
-        // --- NORMAL MODE QUICK SETTINGS ---
-        _normalCard = MakeCard(490);
-        _normalCard.Controls.Add(new Label { Text = "Quick Settings", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = AccentGreen, AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
-        _normalCard.Controls.Add(MakeFieldLabel("Show Speed in Tray Tooltip"));
-        var nsRow = MakeRowPanel(460, 32);
-        _btnNormSpdOn = MakeChoiceButton("On");
+        // ============================================================
+        // 6. NORMAL MODE QUICK SETTINGS
+        // ============================================================
+        var (normCard, normBody) = MakeCardContainer();
+        _normalCard = normCard;
+        AddStackRow(normBody, new Label { Text = "Quick Settings", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = AccentGreen, AutoSize = true, Margin = new Padding(0, 0, 0, 6) });
+
+        AddStackRow(normBody, MakeFieldLabel("Show Speed in Tray Tooltip"));
+        _btnNormSpdOn = MakeGridButton("On", BgTile, FgSecondary);
         _btnNormSpdOn.Click += (_, _) => { _prefs.SetSpeedEnabled(true); _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnNormSpdOff = MakeChoiceButton("Off");
+        _btnNormSpdOff = MakeGridButton("Off", BgTile, FgSecondary);
         _btnNormSpdOff.Click += (_, _) => { _prefs.SetSpeedEnabled(false); _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        nsRow.Controls.AddRange([_btnNormSpdOn, _btnNormSpdOff]);
-        _normalCard.Controls.Add(nsRow);
+        AddStackRow(normBody, MakeButtonGrid(_btnNormSpdOn, _btnNormSpdOff));
 
-        _normalCard.Controls.Add(MakeFieldLabel("Start with Windows"));
-        var nbRow = MakeRowPanel(460, 32);
-        _btnNormBootOn = MakeChoiceButton("On");
+        AddStackRow(normBody, MakeFieldLabel("Start with Windows (minimized to tray)"));
+        _btnNormBootOn = MakeGridButton("On", BgTile, FgSecondary);
         _btnNormBootOn.Click += (_, _) => SetStartWithWindows(true);
-        _btnNormBootOff = MakeChoiceButton("Off");
+        _btnNormBootOff = MakeGridButton("Off", BgTile, FgSecondary);
         _btnNormBootOff.Click += (_, _) => SetStartWithWindows(false);
-        nbRow.Controls.AddRange([_btnNormBootOn, _btnNormBootOff]);
-        _normalCard.Controls.Add(nbRow);
+        AddStackRow(normBody, MakeButtonGrid(_btnNormBootOn, _btnNormBootOff));
 
-        var btnNormReset = MakePillButton("↺ Reset to Defaults", BgBtn, AccentAmber, 8.5f);
-        btnNormReset.Margin = new Padding(0, 10, 0, 0);
+        var btnNormReset = MakeGridButton("↺ Reset to Defaults", BgBtn, AccentAmber);
+        btnNormReset.Margin = new Padding(0, 4, 0, 0);
         btnNormReset.Click += (_, _) => ConfirmResetDefaults();
-        _normalCard.Controls.Add(btnNormReset);
-        stack.Controls.Add(_normalCard);
+        AddStackRow(normBody, btnNormReset);
+        AddStackRow(root, _normalCard);
 
-        // --- ADVANCED SETTINGS: 3 COLLAPSIBLE CARDS (ALL COLLAPSED BY DEFAULT) ---
-        _proGroup = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Width = 490, BackColor = BgRoot, Margin = new Padding(0) };
+        // ============================================================
+        // 7. ADVANCED SETTINGS — 3 COLLAPSIBLE CARDS (ALL COLLAPSED)
+        // ============================================================
+        _proGroup = MakeInnerStack();
 
         // Card 1: Probing & Target
-        var (probeCard, probeBody) = MakeCollapsibleCard(490, "Probing & Target");
-        probeBody.Controls.Add(MakeFieldLabel("Target IP or Domain (:port optional)"));
-        var tgtRow = MakeRowPanel(460, 32);
-        _txtTarget = new TextBox { Text = _prefs.Target, Width = 350, BackColor = BgInput, ForeColor = FgPrimary, BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 9.5f) };
-        var btnApplyTgt = MakePillButton("Apply", Color.FromArgb(0x02, 0x84, 0xC7), Color.White, 8.5f);
+        var (probeCard, probeBody) = MakeCollapsibleCard("Probing & Target");
+        AddStackRow(probeBody, MakeFieldLabel("Target IP or Domain (:port optional)"));
+
+        var tgtRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Top, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 6) };
+        tgtRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        tgtRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var txtWrap = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 8, Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), Margin = new Padding(0, 0, 8, 0), Height = 34 };
+        _txtTarget = new TextBox { Text = _prefs.Target, Dock = DockStyle.Fill, BackColor = BgTile, ForeColor = FgPrimary, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 9.5f) };
+        txtWrap.Controls.Add(_txtTarget);
+        var btnApplyTgt = MakePillButton("Apply", BgActive, BgActiveHover, Color.White, 78);
+        btnApplyTgt.BorderColor = AccentCyan;
         btnApplyTgt.Click += (_, _) => ApplyTarget(_txtTarget.Text);
-        tgtRow.Controls.AddRange([_txtTarget, btnApplyTgt]);
-        probeBody.Controls.Add(tgtRow);
+        tgtRow.Controls.Add(txtWrap, 0, 0);
+        tgtRow.Controls.Add(btnApplyTgt, 1, 0);
+        AddStackRow(probeBody, tgtRow);
 
-        var presetsRow = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoSize = true, MaximumSize = new Size(460, 0), BackColor = BgCard, Margin = new Padding(0, 4, 0, 6) };
-        foreach (string p in AppPrefs.DefaultPresets)
+        // Preset buttons (2 clean rows of 3)
+        var pRow1 = new List<ModernButton>();
+        var pRow2 = new List<ModernButton>();
+        for (int i = 0; i < AppPrefs.DefaultPresets.Length; i++)
         {
-            var chip = MakePillButton(p.Replace(":443", ""), BgInput, FgSecondary, 8f);
+            string p = AppPrefs.DefaultPresets[i];
+            var chip = MakeGridButton(p.Replace(":443", ""), BgTile, FgSecondary);
+            chip.Height = 28;
+            chip.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
             chip.Click += (_, _) => { _txtTarget.Text = p; ApplyTarget(p); };
-            presetsRow.Controls.Add(chip);
+            if (i < 3) pRow1.Add(chip); else pRow2.Add(chip);
         }
-        probeBody.Controls.Add(presetsRow);
+        var pg1 = MakeButtonGrid(pRow1.ToArray()); pg1.Margin = new Padding(0, 0, 0, 5);
+        AddStackRow(probeBody, pg1);
+        AddStackRow(probeBody, MakeButtonGrid(pRow2.ToArray()));
 
-        var btnCompare = MakePillButton("Compare 4 Targets (Cloudflare • Google • Mullvad • GitHub)", BgBtn, AccentCyan, 8.5f);
-        btnCompare.Margin = new Padding(0, 2, 0, 8);
+        var btnCompare = MakeGridButton("Compare 4 Targets (Cloudflare • Google • Mullvad • GitHub)", BgBtn, AccentCyan);
+        btnCompare.Margin = new Padding(0, 0, 0, 6);
         btnCompare.Click += (_, _) => ShowMultiTargetCheckDialog();
-        probeBody.Controls.Add(btnCompare);
+        AddStackRow(probeBody, btnCompare);
 
-        probeBody.Controls.Add(MakeFieldLabel("Measurement Mode"));
-        var modeRow = MakeRowPanel(460, 32);
-        _btnModeFull = MakeChoiceButton("TCPing + Real Delay (HTTPS)");
+        AddStackRow(probeBody, MakeFieldLabel("Measurement Mode"));
+        _btnModeFull = MakeGridButton("TCPing + Real Delay (HTTPS)", BgTile, FgSecondary);
         _btnModeFull.Click += (_, _) => { _prefs.Mode = AppPrefs.MODE_FULL_HTTPS; _prefs.Save(); RefreshConfigButtons(); _engine.ReloadConfig(); };
-        _btnModeTcp = MakeChoiceButton("TCPing Only");
+        _btnModeTcp = MakeGridButton("TCPing Only", BgTile, FgSecondary);
         _btnModeTcp.Click += (_, _) => { _prefs.Mode = AppPrefs.MODE_TCP_ONLY; _prefs.Save(); RefreshConfigButtons(); _engine.ReloadConfig(); };
-        modeRow.Controls.AddRange([_btnModeFull, _btnModeTcp]);
-        probeBody.Controls.Add(modeRow);
+        AddStackRow(probeBody, MakeButtonGrid(_btnModeFull, _btnModeTcp));
 
-        probeBody.Controls.Add(MakeFieldLabel("Steady Probe Interval"));
-        var intRow = MakeRowPanel(460, 32);
+        AddStackRow(probeBody, MakeFieldLabel("Steady Probe Interval"));
+        var intRowBtns = new List<ModernButton>();
         foreach (int sec in _intervals)
         {
-            var b = MakeChoiceButton($"{sec}s");
+            var b = MakeGridButton($"{sec}s", BgTile, FgSecondary);
             b.Click += (_, _) => { _prefs.IntervalSec = sec; _prefs.Save(); RefreshConfigButtons(); _engine.ReloadConfig(); };
             _intervalBtns.Add(b);
-            intRow.Controls.Add(b);
+            intRowBtns.Add(b);
         }
-        probeBody.Controls.Add(intRow);
-        _proGroup.Controls.Add(probeCard);
+        var intGrid = MakeButtonGrid(intRowBtns.ToArray()); intGrid.Margin = new Padding(0);
+        AddStackRow(probeBody, intGrid);
+        AddStackRow(_proGroup, probeCard);
 
         // Card 2: Tray & Display
-        var (dispCard, dispBody) = MakeCollapsibleCard(490, "Tray & Display");
-        dispBody.Controls.Add(MakeFieldLabel("System Tray Icon"));
-        var icRow = MakeRowPanel(460, 32);
-        _btnIconScore = MakeChoiceButton("Health %");
+        var (dispCard, dispBody) = MakeCollapsibleCard("Tray & Display");
+        AddStackRow(dispBody, MakeFieldLabel("System Tray Icon"));
+        _btnIconScore = MakeGridButton("Health %", BgTile, FgSecondary);
         _btnIconScore.Click += (_, _) => { _prefs.IconMode = AppPrefs.ICON_SCORE; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnIconRd = MakeChoiceButton("RD ms");
+        _btnIconRd = MakeGridButton("RD ms", BgTile, FgSecondary);
         _btnIconRd.Click += (_, _) => { _prefs.IconMode = AppPrefs.ICON_REAL_MS; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnIconTcp = MakeChoiceButton("TCP ms");
+        _btnIconTcp = MakeGridButton("TCP ms", BgTile, FgSecondary);
         _btnIconTcp.Click += (_, _) => { _prefs.IconMode = AppPrefs.ICON_TCP_MS; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        icRow.Controls.AddRange([_btnIconScore, _btnIconRd, _btnIconTcp]);
-        dispBody.Controls.Add(icRow);
+        AddStackRow(dispBody, MakeButtonGrid(_btnIconScore, _btnIconRd, _btnIconTcp));
 
-        dispBody.Controls.Add(MakeFieldLabel("Metrics Shown in Tray Tooltip"));
-        var showRow = MakeRowPanel(460, 32);
-        _btnShowTcp = MakeChoiceButton("TCP");
+        AddStackRow(dispBody, MakeFieldLabel("Metrics Shown in Tray Tooltip"));
+        _btnShowTcp = MakeGridButton("TCP", BgTile, FgSecondary);
         _btnShowTcp.Click += (_, _) => { _prefs.ProShowTcp = !_prefs.ProShowTcp; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnShowRd = MakeChoiceButton("RD");
+        _btnShowRd = MakeGridButton("RD", BgTile, FgSecondary);
         _btnShowRd.Click += (_, _) => { _prefs.ProShowRd = !_prefs.ProShowRd; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnShowJit = MakeChoiceButton("Jitter");
+        _btnShowJit = MakeGridButton("Jitter", BgTile, FgSecondary);
         _btnShowJit.Click += (_, _) => { _prefs.ProShowJitter = !_prefs.ProShowJitter; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnShowLoss = MakeChoiceButton("Loss");
+        _btnShowLoss = MakeGridButton("Loss", BgTile, FgSecondary);
         _btnShowLoss.Click += (_, _) => { _prefs.ProShowLoss = !_prefs.ProShowLoss; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        showRow.Controls.AddRange([_btnShowTcp, _btnShowRd, _btnShowJit, _btnShowLoss]);
-        dispBody.Controls.Add(showRow);
+        AddStackRow(dispBody, MakeButtonGrid(_btnShowTcp, _btnShowRd, _btnShowJit, _btnShowLoss));
 
-        dispBody.Controls.Add(MakeFieldLabel("Metrics Averaging"));
-        var maRow = MakeRowPanel(460, 32);
-        _btnMetAvg1 = MakeChoiceButton("Instant");
+        AddStackRow(dispBody, MakeFieldLabel("Metrics Averaging"));
+        _btnMetAvg1 = MakeGridButton("Instant", BgTile, FgSecondary);
         _btnMetAvg1.Click += (_, _) => { _prefs.MetricAvgCount = 1; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnMetAvg2 = MakeChoiceButton("2-probe");
+        _btnMetAvg2 = MakeGridButton("2-probe", BgTile, FgSecondary);
         _btnMetAvg2.Click += (_, _) => { _prefs.MetricAvgCount = 2; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnMetAvg3 = MakeChoiceButton("3-probe");
+        _btnMetAvg3 = MakeGridButton("3-probe", BgTile, FgSecondary);
         _btnMetAvg3.Click += (_, _) => { _prefs.MetricAvgCount = 3; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        maRow.Controls.AddRange([_btnMetAvg1, _btnMetAvg2, _btnMetAvg3]);
-        dispBody.Controls.Add(maRow);
+        AddStackRow(dispBody, MakeButtonGrid(_btnMetAvg1, _btnMetAvg2, _btnMetAvg3));
 
-        dispBody.Controls.Add(MakeFieldLabel("Speed Display (Bytes/sec)"));
-        var spRow = MakeRowPanel(460, 32);
-        _btnSpdTot = MakeChoiceButton("Total ↕");
+        AddStackRow(dispBody, MakeFieldLabel("Speed Display (Bytes/sec)"));
+        _btnSpdTot = MakeGridButton("Total ↕", BgTile, FgSecondary);
         _btnSpdTot.Click += (_, _) => { _prefs.SpeedMode = AppPrefs.SPEED_TOTAL; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnSpdSep = MakeChoiceButton("Separate ↓↑");
+        _btnSpdSep = MakeGridButton("Separate ↓↑", BgTile, FgSecondary);
         _btnSpdSep.Click += (_, _) => { _prefs.SpeedMode = AppPrefs.SPEED_SEPARATE; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        _btnSpdOff = MakeChoiceButton("Off");
+        _btnSpdOff = MakeGridButton("Off", BgTile, FgSecondary);
         _btnSpdOff.Click += (_, _) => { _prefs.SpeedMode = AppPrefs.SPEED_OFF; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); };
-        spRow.Controls.AddRange([_btnSpdTot, _btnSpdSep, _btnSpdOff]);
-        dispBody.Controls.Add(spRow);
+        AddStackRow(dispBody, MakeButtonGrid(_btnSpdTot, _btnSpdSep, _btnSpdOff));
 
-        dispBody.Controls.Add(MakeFieldLabel("Speed Averaging"));
-        var saRow = MakeRowPanel(460, 32);
-        _btnSpdAvg1 = MakeChoiceButton("Instant");
+        AddStackRow(dispBody, MakeFieldLabel("Speed Averaging"));
+        _btnSpdAvg1 = MakeGridButton("Instant", BgTile, FgSecondary);
         _btnSpdAvg1.Click += (_, _) => { _prefs.SpeedAvgSec = 1; _prefs.Save(); RefreshConfigButtons(); };
-        _btnSpdAvg2 = MakeChoiceButton("2s");
+        _btnSpdAvg2 = MakeGridButton("2s", BgTile, FgSecondary);
         _btnSpdAvg2.Click += (_, _) => { _prefs.SpeedAvgSec = 2; _prefs.Save(); RefreshConfigButtons(); };
-        _btnSpdAvg3 = MakeChoiceButton("3s");
+        _btnSpdAvg3 = MakeGridButton("3s", BgTile, FgSecondary);
         _btnSpdAvg3.Click += (_, _) => { _prefs.SpeedAvgSec = 3; _prefs.Save(); RefreshConfigButtons(); };
-        saRow.Controls.AddRange([_btnSpdAvg1, _btnSpdAvg2, _btnSpdAvg3]);
-        dispBody.Controls.Add(saRow);
-        _proGroup.Controls.Add(dispCard);
+        var saGrid = MakeButtonGrid(_btnSpdAvg1, _btnSpdAvg2, _btnSpdAvg3); saGrid.Margin = new Padding(0);
+        AddStackRow(dispBody, saGrid);
+        AddStackRow(_proGroup, dispCard);
 
         // Card 3: Behavior & Startup
-        var (behCard, behBody) = MakeCollapsibleCard(490, "Behavior & Startup");
-        behBody.Controls.Add(MakeFieldLabel("Auto-Refresh on Network / VPN Change"));
-        var arRow = MakeRowPanel(460, 32);
-        _btnAutoRefOn = MakeChoiceButton("On");
+        var (behCard, behBody) = MakeCollapsibleCard("Behavior & Startup");
+        AddStackRow(behBody, MakeFieldLabel("Auto-Refresh on Network / VPN Change"));
+        _btnAutoRefOn = MakeGridButton("On", BgTile, FgSecondary);
         _btnAutoRefOn.Click += (_, _) => { _prefs.AutoRefreshNetwork = true; _prefs.Save(); RefreshConfigButtons(); };
-        _btnAutoRefOff = MakeChoiceButton("Off");
+        _btnAutoRefOff = MakeGridButton("Off", BgTile, FgSecondary);
         _btnAutoRefOff.Click += (_, _) => { _prefs.AutoRefreshNetwork = false; _prefs.Save(); RefreshConfigButtons(); };
-        arRow.Controls.AddRange([_btnAutoRefOn, _btnAutoRefOff]);
-        behBody.Controls.Add(arRow);
+        AddStackRow(behBody, MakeButtonGrid(_btnAutoRefOn, _btnAutoRefOff));
 
-        behBody.Controls.Add(MakeFieldLabel("Start with Windows (minimized to tray)"));
-        var btRow = MakeRowPanel(460, 32);
-        _btnBootOn = MakeChoiceButton("On");
+        AddStackRow(behBody, MakeFieldLabel("Start with Windows (minimized to tray)"));
+        _btnBootOn = MakeGridButton("On", BgTile, FgSecondary);
         _btnBootOn.Click += (_, _) => SetStartWithWindows(true);
-        _btnBootOff = MakeChoiceButton("Off");
+        _btnBootOff = MakeGridButton("Off", BgTile, FgSecondary);
         _btnBootOff.Click += (_, _) => SetStartWithWindows(false);
-        btRow.Controls.AddRange([_btnBootOn, _btnBootOff]);
-        behBody.Controls.Add(btRow);
+        AddStackRow(behBody, MakeButtonGrid(_btnBootOn, _btnBootOff));
 
-        var btnProReset = MakePillButton("↺ Reset to Defaults", BgBtn, AccentAmber, 8.5f);
-        btnProReset.Margin = new Padding(0, 10, 0, 0);
+        var btnProReset = MakeGridButton("↺ Reset to Defaults", BgBtn, AccentAmber);
+        btnProReset.Margin = new Padding(0, 4, 0, 0);
         btnProReset.Click += (_, _) => ConfirmResetDefaults();
-        behBody.Controls.Add(btnProReset);
-        _proGroup.Controls.Add(behCard);
+        AddStackRow(behBody, btnProReset);
+        AddStackRow(_proGroup, behCard);
 
-        stack.Controls.Add(_proGroup);
+        AddStackRow(root, _proGroup);
 
-        // --- FOOTER ---
-        var footer = MakeRowPanel(490, 30);
-        footer.Margin = new Padding(0, 6, 0, 16);
-        var lblVer = new Label { Text = $"NetPulse v{_versionName} • Open Source", Font = new Font("Segoe UI", 8.5f), ForeColor = FgMuted, AutoSize = true, Padding = new Padding(0, 4, 12, 0) };
-        var lnkRepo = new LinkLabel { Text = "github.com/Hamid080/NetPulse", Font = new Font("Segoe UI", 8.5f), LinkColor = AccentCyan, ActiveLinkColor = AccentGreen, AutoSize = true, Padding = new Padding(0, 4, 12, 0) };
+        // ============================================================
+        // 8. FOOTER
+        // ============================================================
+        var footer = new TableLayoutPanel
+        {
+            ColumnCount = 3,
+            RowCount = 1,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            BackColor = BgRoot,
+            Margin = new Padding(2, 4, 2, 8)
+        };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var lblVer = new Label { Text = $"NetPulse v{_versionName} • Open Source", Font = new Font("Segoe UI", 8.5f), ForeColor = FgMuted, AutoSize = true, Anchor = AnchorStyles.Left };
+        var lnkRepo = new LinkLabel { Text = "GitHub", Font = new Font("Segoe UI", 8.5f), LinkColor = AccentCyan, ActiveLinkColor = AccentGreen, AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 14, 0) };
         lnkRepo.LinkClicked += (_, _) => OpenUrl(UpdateChecker.RepoPage);
-        var lnkUpd = new LinkLabel { Text = "Check for Updates", Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), LinkColor = AccentGreen, ActiveLinkColor = AccentCyan, AutoSize = true, Padding = new Padding(0, 4, 0, 0) };
+        var lnkUpd = new LinkLabel { Text = "Check for Updates", Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), LinkColor = AccentGreen, ActiveLinkColor = AccentCyan, AutoSize = true, Anchor = AnchorStyles.Right };
         lnkUpd.LinkClicked += async (_, _) => await CheckUpdatesInteractiveAsync();
-        footer.Controls.AddRange([lblVer, lnkRepo, lnkUpd]);
-        stack.Controls.Add(footer);
+
+        footer.Controls.Add(lblVer, 0, 0);
+        footer.Controls.Add(lnkRepo, 1, 0);
+        footer.Controls.Add(lnkUpd, 2, 0);
+        AddStackRow(root, footer);
     }
 
     private void ApplyTarget(string raw)
@@ -599,17 +765,20 @@ public sealed class MainForm : Form
         {
             _lblScore.Text = "--%"; _lblScore.ForeColor = FgSecondary;
             _lblGrade.Text = "PAUSED"; _lblGrade.BackColor = FgSecondary;
+            _lblTcpVal.Text = "--"; _lblRdVal.Text = "--"; _lblJitVal.Text = "--"; _lblLossVal.Text = "--";
         }
         else if (offline)
         {
             _lblScore.Text = "0%"; _lblScore.ForeColor = FgMuted;
             _lblGrade.Text = "NO INTERNET"; _lblGrade.BackColor = FgMuted;
+            _lblTcpVal.Text = "--"; _lblRdVal.Text = "--"; _lblJitVal.Text = "--"; _lblLossVal.Text = "100%";
         }
         else if (phase == MonitorEngine.PhaseCalculating || latest == null)
         {
             int sec = Math.Max(1, _engine.CalcSecondsLeft);
             _lblScore.Text = "--%"; _lblScore.ForeColor = AccentCyan;
             _lblGrade.Text = $"CALCULATING {sec}…"; _lblGrade.BackColor = AccentCyan;
+            _lblTcpVal.Text = "…"; _lblRdVal.Text = "…"; _lblJitVal.Text = "…"; _lblLossVal.Text = "…";
         }
         else
         {
@@ -632,7 +801,6 @@ public sealed class MainForm : Form
 
         _chart.SetSamples(history);
 
-        // Update System Tray icon & tooltip (Windows NotifyIcon.Text max 63 chars)
         Icon newIcon = _trayRenderer.Render(latest, _engine, _prefs);
         if (!ReferenceEquals(_trayIcon.Icon, newIcon))
         {
@@ -690,45 +858,52 @@ public sealed class MainForm : Form
 
     private void RebuildSavedLogs()
     {
-        _savedLogsPanel.Controls.Clear();
+        _savedLogsTable.SuspendLayout();
+        _savedLogsTable.Controls.Clear();
+        _savedLogsTable.RowStyles.Clear();
+        _savedLogsTable.RowCount = 0;
+
         var logs = SessionRecorder.LoadLogs();
         if (logs.Count == 0)
         {
-            _savedLogsPanel.Controls.Add(new Label { Text = "No saved recordings yet. Tap Start Recording to log a session.", Font = new Font("Segoe UI", 8.5f), ForeColor = FgMuted, AutoSize = true });
+            AddStackRow(_savedLogsTable, new Label { Text = "No saved recordings yet. Tap Start Recording to log a session.", Font = new Font("Segoe UI", 8.5f), ForeColor = FgMuted, AutoSize = true });
+            _savedLogsTable.ResumeLayout();
             return;
         }
 
         foreach (var log in logs)
         {
-            var card = new Panel { Width = 452, AutoSize = true, BackColor = BgInput, Padding = new Padding(10), Margin = new Padding(0, 0, 0, 6) };
-            var fl = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Width = 432, BackColor = BgInput };
+            var itemCard = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 9, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10), Margin = new Padding(0, 0, 0, 8) };
+            var inner = MakeInnerStack();
 
             string title = string.IsNullOrEmpty(log.Label)
                 ? $"{SessionRecorder.FormatLocalDateTime(log.StartTimeMs)}  ({SessionRecorder.FormatDuration(log.DurationSec)})"
                 : $"{log.Label}  •  {SessionRecorder.FormatLocalDateTime(log.StartTimeMs)} ({SessionRecorder.FormatDuration(log.DurationSec)})";
-            fl.Controls.Add(new Label { Text = title, Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = string.IsNullOrEmpty(log.Label) ? FgPrimary : AccentCyan, AutoSize = true });
-            fl.Controls.Add(new Label
+            AddStackRow(inner, new Label { Text = title, Font = new Font("Segoe UI", 9f, FontStyle.Bold), ForeColor = string.IsNullOrEmpty(log.Label) ? FgPrimary : AccentCyan, AutoSize = true, Margin = new Padding(0, 0, 0, 2) });
+
+            AddStackRow(inner, new Label
             {
                 Text = $"Score {log.AvgScore}%  •  RD {(log.AvgRealMs > 0 ? log.AvgRealMs + "ms" : "--")}{(log.P95RealMs > 0 ? $" (P95 {log.P95RealMs})" : "")}  •  TCP {(log.AvgTcpMs > 0 ? log.AvgTcpMs + "ms" : "--")}  •  Loss {log.AvgLossPct}%",
                 Font = new Font("Segoe UI", 8.5f),
                 ForeColor = FgSecondary,
                 AutoSize = true,
-                Margin = new Padding(0, 2, 0, 6)
+                Margin = new Padding(0, 0, 0, 8)
             });
 
-            var row = MakeRowPanel(430, 28);
-            var bDet = MakePillButton("Details", BgBtn, AccentCyan, 8f);
+            var bDet = MakeGridButton("Details", BgBtn, AccentCyan); bDet.Height = 28;
             bDet.Click += (_, _) => ShowSessionSummaryDialog(log);
-            var bExp = MakePillButton("Export .md", BgBtn, AccentGreen, 8f);
+            var bExp = MakeGridButton("Export .md", BgBtn, AccentGreen); bExp.Height = 28;
             bExp.Click += (_, _) => ExportLog(log);
-            var bDel = MakePillButton("Delete", BgBtn, AccentRed, 8f);
+            var bDel = MakeGridButton("Delete", BgBtn, AccentRed); bDel.Height = 28;
             bDel.Click += (_, _) => { SessionRecorder.DeleteLog(log.Id); RebuildSavedLogs(); };
-            row.Controls.AddRange([bDet, bExp, bDel]);
-            fl.Controls.Add(row);
+            var actGrid = MakeButtonGrid(bDet, bExp, bDel);
+            actGrid.Margin = new Padding(0);
+            AddStackRow(inner, actGrid);
 
-            card.Controls.Add(fl);
-            _savedLogsPanel.Controls.Add(card);
+            itemCard.Controls.Add(inner);
+            AddStackRow(_savedLogsTable, itemCard);
         }
+        _savedLogsTable.ResumeLayout();
     }
 
     private void ExportLog(SessionRecorder.SessionLog log)
@@ -749,47 +924,52 @@ public sealed class MainForm : Form
         using var dlg = new Form
         {
             Text = "Recording Summary",
-            Size = new Size(440, 360),
+            Size = new Size(470, 355),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
             BackColor = BgRoot,
             ForeColor = FgPrimary,
-            Font = new Font("Segoe UI", 9.5f)
+            Font = new Font("Segoe UI", 9.5f),
+            Padding = new Padding(16)
         };
+        dlg.Shown += (_, _) => { try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { } };
 
-        var fl = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(16), BackColor = BgRoot };
-        fl.Controls.Add(new Label { Text = $"Avg Score: {log.AvgScore}%   ({SessionRecorder.FormatDuration(log.DurationSec)}, {log.SampleCount} samples)", Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = AccentGreen, AutoSize = true });
-        fl.Controls.Add(new Label { Text = $"{SessionRecorder.FormatLocalDateTime(log.StartTimeMs)} → {SessionRecorder.FormatLocalTime(log.EndTimeMs)}  •  {log.TimezoneLabel}", Font = new Font("Segoe UI", 8.5f), ForeColor = FgMuted, AutoSize = true, Margin = new Padding(0, 2, 0, 10) });
+        var body = MakeInnerStack();
+        AddStackRow(body, new Label { Text = $"Avg Score: {log.AvgScore}%   ({SessionRecorder.FormatDuration(log.DurationSec)}, {log.SampleCount} samples)", Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = AccentGreen, AutoSize = true });
+        AddStackRow(body, new Label { Text = $"{SessionRecorder.FormatLocalDateTime(log.StartTimeMs)} → {SessionRecorder.FormatLocalTime(log.EndTimeMs)}  •  {log.TimezoneLabel}", Font = new Font("Segoe UI", 8.5f), ForeColor = FgMuted, AutoSize = true, Margin = new Padding(0, 2, 0, 10) });
 
         string rdRange = log.AvgRealMs > 0 ? $"{log.AvgRealMs}ms  (min {log.MinRealMs} / p95 {log.P95RealMs} / max {log.MaxRealMs})" : "--";
         string tcpRange = log.AvgTcpMs > 0 ? $"{log.AvgTcpMs}ms  (min {log.MinTcpMs} / p95 {log.P95TcpMs} / max {log.MaxTcpMs})" : "--";
-        fl.Controls.Add(new Label
+        var statBox = new RoundedCard { FillColor = BgCard, BorderColor = BorderSubtle, CornerRadius = 10, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 12) };
+        statBox.Controls.Add(new Label
         {
             Text = $"RD:    {rdRange}\nTCP:   {tcpRange}\nJit:   {log.AvgJitterMs} ms   |   Loss: {log.AvgLossPct}%",
             Font = new Font("Consolas", 9f),
             ForeColor = FgPrimary,
             BackColor = BgCard,
-            AutoSize = true,
-            MinimumSize = new Size(390, 68),
-            Padding = new Padding(10),
-            Margin = new Padding(0, 0, 0, 10)
+            Dock = DockStyle.Top,
+            AutoSize = true
         });
+        AddStackRow(body, statBox);
 
-        fl.Controls.Add(new Label { Text = "Optional Label / Note:", Font = new Font("Segoe UI", 8.5f, FontStyle.Bold), ForeColor = FgSecondary, AutoSize = true });
-        var txtLabel = new TextBox { Text = log.Label, PlaceholderText = "e.g. Home Fiber + Mullvad DE", Width = 390, BackColor = BgCard, ForeColor = FgPrimary, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(0, 4, 0, 12) };
-        fl.Controls.Add(txtLabel);
+        AddStackRow(body, MakeFieldLabel("Optional Label / Note"));
+        var lblWrap = new RoundedCard { FillColor = BgCard, BorderColor = BorderSubtle, CornerRadius = 8, Dock = DockStyle.Top, Padding = new Padding(10, 7, 10, 7), Margin = new Padding(0, 0, 0, 14), Height = 36 };
+        var txtLabel = new TextBox { Text = log.Label, PlaceholderText = "e.g. Home Fiber + Mullvad DE", Dock = DockStyle.Fill, BackColor = BgCard, ForeColor = FgPrimary, BorderStyle = BorderStyle.None };
+        lblWrap.Controls.Add(txtLabel);
+        AddStackRow(body, lblWrap);
 
-        var btns = MakeRowPanel(390, 34);
-        var bClose = MakePillButton("Save & Close", BgBtn, FgPrimary, 9f);
+        var bClose = MakeGridButton("Save & Close", BgBtn, FgPrimary);
         bClose.Click += (_, _) =>
         {
             string nl = txtLabel.Text.Trim();
             if (nl != log.Label) { SessionRecorder.UpdateLogLabel(log.Id, nl); RebuildSavedLogs(); }
             dlg.Close();
         };
-        var bExp = MakePillButton("Export .md", Color.FromArgb(0x02, 0x84, 0xC7), Color.White, 9f);
+        var bExp = MakeGridButton("Export .md", BgActive, Color.White);
+        bExp.HoverColor = BgActiveHover;
+        bExp.BorderColor = AccentCyan;
         bExp.Click += (_, _) =>
         {
             string nl = txtLabel.Text.Trim();
@@ -798,9 +978,8 @@ public sealed class MainForm : Form
             ExportLog(toExp);
             dlg.Close();
         };
-        btns.Controls.AddRange([bClose, bExp]);
-        fl.Controls.Add(btns);
-        dlg.Controls.Add(fl);
+        AddStackRow(body, MakeButtonGrid(bClose, bExp));
+        dlg.Controls.Add(body);
         dlg.ShowDialog(this);
     }
 
@@ -817,31 +996,35 @@ public sealed class MainForm : Form
         using var dlg = new Form
         {
             Text = "Multi-Target Check",
-            Size = new Size(440, 260),
+            Size = new Size(460, 275),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
             BackColor = BgRoot,
-            ForeColor = FgPrimary
+            ForeColor = FgPrimary,
+            Padding = new Padding(16)
         };
+        dlg.Shown += (_, _) => { try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { } };
 
-        var fl = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(16), BackColor = BgRoot };
-        fl.Controls.Add(new Label { Text = "Fresh single-socket TCP + HTTPS probe to 4 servers in parallel:", Font = new Font("Segoe UI", 9f), ForeColor = FgSecondary, AutoSize = true, Margin = new Padding(0, 0, 0, 10) });
+        var body = MakeInnerStack();
+        AddStackRow(body, new Label { Text = "Fresh single-socket TCP + HTTPS probe to 4 servers in parallel:", Font = new Font("Segoe UI", 9f), ForeColor = FgSecondary, AutoSize = true, Margin = new Padding(0, 0, 0, 10) });
 
-        var box = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, MinimumSize = new Size(390, 108), BackColor = BgCard, Padding = new Padding(10), Margin = new Padding(0, 0, 0, 12) };
+        var box = new RoundedCard { FillColor = BgCard, BorderColor = BorderSubtle, CornerRadius = 10, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 12) };
+        var boxInner = MakeInnerStack();
         var rows = new Label[targets.Length];
         for (int i = 0; i < targets.Length; i++)
         {
-            rows[i] = new Label { Text = $"{targets[i].Label,-11} Probing…", Font = new Font("Consolas", 9.5f), ForeColor = FgSecondary, AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
-            box.Controls.Add(rows[i]);
+            rows[i] = new Label { Text = $"{targets[i].Label,-11} Probing…", Font = new Font("Consolas", 9.5f), ForeColor = FgSecondary, BackColor = BgCard, AutoSize = true, Margin = new Padding(0, 3, 0, 3) };
+            AddStackRow(boxInner, rows[i]);
         }
-        fl.Controls.Add(box);
+        box.Controls.Add(boxInner);
+        AddStackRow(body, box);
 
-        var bClose = MakePillButton("Close", BgBtn, FgPrimary, 9f);
+        var bClose = MakeGridButton("Close", BgBtn, FgPrimary);
         bClose.Click += (_, _) => dlg.Close();
-        fl.Controls.Add(bClose);
-        dlg.Controls.Add(fl);
+        AddStackRow(body, bClose);
+        dlg.Controls.Add(body);
 
         dlg.Shown += (_, _) =>
         {
@@ -881,28 +1064,32 @@ public sealed class MainForm : Form
         using var dlg = new Form
         {
             Text = "Welcome to NetPulse",
-            Size = new Size(430, 250),
+            Size = new Size(450, 250),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
             BackColor = BgRoot,
-            ForeColor = FgPrimary
+            ForeColor = FgPrimary,
+            Padding = new Padding(18)
         };
-        var fl = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(18), BackColor = BgRoot };
-        fl.Controls.Add(new Label { Text = "Choose Your Mode", Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = FgPrimary, AutoSize = true });
-        fl.Controls.Add(new Label { Text = "You can switch anytime from the top bar.", Font = new Font("Segoe UI", 9f), ForeColor = FgSecondary, AutoSize = true, Margin = new Padding(0, 2, 0, 14) });
+        dlg.Shown += (_, _) => { try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { } };
 
-        var bNorm = MakeFullButton("Normal Mode — Clean tray tooltip & simple settings", BgCard, AccentGreen);
-        bNorm.Width = 376; bNorm.Height = 46; bNorm.Margin = new Padding(0, 0, 0, 8);
+        var body = MakeInnerStack();
+        AddStackRow(body, new Label { Text = "Choose Your Mode", Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = FgPrimary, AutoSize = true });
+        AddStackRow(body, new Label { Text = "You can switch anytime from the top bar.", Font = new Font("Segoe UI", 9f), ForeColor = FgSecondary, AutoSize = true, Margin = new Padding(0, 2, 0, 14) });
+
+        var bNorm = MakeGridButton("Normal Mode — Clean tray tooltip & simple settings", BgCard, AccentGreen);
+        bNorm.Height = 44; bNorm.Margin = new Padding(0, 0, 0, 10);
         bNorm.Click += (_, _) => { _prefs.AppMode = AppPrefs.APP_MODE_NORMAL; _prefs.FirstLaunchDone = true; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); dlg.Close(); };
 
-        var bAdv = MakeFullButton("Advanced Mode — Full controls, recorder & multi-target check", BgCard, AccentCyan);
-        bAdv.Width = 376; bAdv.Height = 46;
+        var bAdv = MakeGridButton("Advanced Mode — Full controls, recorder & multi-target check", BgCard, AccentCyan);
+        bAdv.Height = 44;
         bAdv.Click += (_, _) => { _prefs.AppMode = AppPrefs.APP_MODE_PRO; _prefs.FirstLaunchDone = true; _prefs.Save(); RefreshConfigButtons(); _engine.NotifyDisplayPrefsChanged(); dlg.Close(); };
 
-        fl.Controls.AddRange([bNorm, bAdv]);
-        dlg.Controls.Add(fl);
+        AddStackRow(body, bNorm);
+        AddStackRow(body, bAdv);
+        dlg.Controls.Add(body);
         dlg.ShowDialog(this);
     }
 
@@ -910,15 +1097,8 @@ public sealed class MainForm : Form
     {
         _btnCheckIp.Enabled = _btnDlBurst.Enabled = _btnUlBurst.Enabled = false;
         _lblDiagOutput.Text = progressText;
-        try
-        {
-            string res = await work();
-            _lblDiagOutput.Text = res;
-        }
-        finally
-        {
-            _btnCheckIp.Enabled = _btnDlBurst.Enabled = _btnUlBurst.Enabled = true;
-        }
+        try { _lblDiagOutput.Text = await work(); }
+        finally { _btnCheckIp.Enabled = _btnDlBurst.Enabled = _btnUlBurst.Enabled = true; }
     }
 
     private async Task MaybeAutoCheckUpdatesAsync()
@@ -960,7 +1140,13 @@ public sealed class MainForm : Form
         bool pro = _prefs.IsProMode;
         _btnAppMode.Text = pro ? "Advanced" : "Normal";
         _btnAppMode.ForeColor = pro ? AccentCyan : AccentGreen;
+        _btnAppMode.Invalidate();
+
         _btnRecordTop.Visible = pro;
+        _actionRow.ColumnStyles[2].Width = pro ? 33.33f : 0f;
+        _actionRow.ColumnStyles[0].Width = pro ? 33.33f : 50f;
+        _actionRow.ColumnStyles[1].Width = pro ? 33.34f : 50f;
+
         _sessionCard.Visible = pro;
         _proGroup.Visible = pro;
         _normalCard.Visible = !pro;
@@ -1016,70 +1202,154 @@ public sealed class MainForm : Form
         _btnUlBurst.Text = $"↑ Upload ({_prefs.BurstMb}MB)";
     }
 
-    // --- UI FACTORY HELPERS ---
-    private static FlowLayoutPanel MakeCard(int width) => new()
+    // ============================================================
+    // MODERN RESPONSIVE LAYOUT HELPERS
+    // ============================================================
+    private static TableLayoutPanel MakeInnerStack()
     {
-        FlowDirection = FlowDirection.TopDown,
-        WrapContents = false,
-        AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        Width = width,
-        BackColor = BgCard,
-        Padding = new Padding(12),
-        Margin = new Padding(0, 0, 0, 10)
-    };
-
-    private static (FlowLayoutPanel Card, FlowLayoutPanel Body) MakeCollapsibleCard(int width, string title)
-    {
-        var card = MakeCard(width);
-        var hdr = MakeSectionHeader(title + " ▸");
-        var body = new FlowLayoutPanel
+        var t = new TableLayoutPanel
         {
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
+            ColumnCount = 1,
+            RowCount = 0,
+            Dock = DockStyle.Top,
             AutoSize = true,
-            Width = width - 24,
-            BackColor = BgCard,
-            Visible = false,
-            Margin = new Padding(0, 6, 0, 0)
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0)
         };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        return t;
+    }
+
+    private static void AddStackRow(TableLayoutPanel stack, Control c)
+    {
+        int row = stack.RowCount++;
+        stack.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        stack.Controls.Add(c, 0, row);
+    }
+
+    private static (RoundedCard Card, TableLayoutPanel Body) MakeCardContainer()
+    {
+        var card = new RoundedCard
+        {
+            FillColor = BgCard,
+            BorderColor = BorderSubtle,
+            CornerRadius = 12,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(14),
+            Margin = new Padding(0, 0, 0, 12)
+        };
+        var body = MakeInnerStack();
+        card.Controls.Add(body);
+        return (card, body);
+    }
+
+    private static (RoundedCard Card, TableLayoutPanel Body) MakeCollapsibleCard(string title)
+    {
+        var (card, wrap) = MakeCardContainer();
+        var hdr = MakeCollapseHeader(title + " ▸");
+        var body = MakeInnerStack();
+        body.Visible = false;
+        body.Margin = new Padding(0, 8, 0, 0);
         hdr.Click += (_, _) =>
         {
             body.Visible = !body.Visible;
             hdr.Text = title + (body.Visible ? " ▾" : " ▸");
         };
-        card.Controls.Add(hdr);
-        card.Controls.Add(body);
+        AddStackRow(wrap, hdr);
+        AddStackRow(wrap, body);
         return (card, body);
     }
 
-    private static Button MakeSectionHeader(string text)
+    private static ModernButton MakeCollapseHeader(string text) => new()
     {
-        var b = new Button
+        Text = text,
+        Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+        ForeColor = AccentCyan,
+        FillColor = BgCard,
+        HoverColor = BgBtn,
+        BorderColor = Color.Transparent,
+        TextAlign = ContentAlignment.MiddleLeft,
+        Dock = DockStyle.Top,
+        Height = 30,
+        CornerRadius = 7,
+        Margin = new Padding(0)
+    };
+
+    private static RoundedCard MakeMetricTile(string title, Color valColor, out Label valLabel, bool isFirst, bool isLast)
+    {
+        var tile = new RoundedCard
         {
-            Text = text,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-            ForeColor = AccentCyan,
-            BackColor = BgCard,
-            FlatStyle = FlatStyle.Flat,
-            TextAlign = ContentAlignment.MiddleLeft,
+            FillColor = BgTile,
+            BorderColor = BorderSubtle,
+            CornerRadius = 10,
+            Dock = DockStyle.Fill,
             AutoSize = true,
-            Cursor = Cursors.Hand
+            Padding = new Padding(10, 8, 10, 9),
+            Margin = new Padding(isFirst ? 0 : 4, 0, isLast ? 0 : 4, 0)
         };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = BgBtn;
-        return b;
+
+        var inner = new TableLayoutPanel
+        {
+            ColumnCount = 1,
+            RowCount = 2,
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            BackColor = BgTile,
+            Margin = new Padding(0)
+        };
+        inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        inner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        inner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var lblT = new Label
+        {
+            Text = title,
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = FgMuted,
+            BackColor = BgTile,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 3)
+        };
+        valLabel = new Label
+        {
+            Text = "--",
+            Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
+            ForeColor = valColor,
+            BackColor = BgTile,
+            AutoSize = true,
+            Margin = new Padding(0)
+        };
+
+        inner.Controls.Add(lblT, 0, 0);
+        inner.Controls.Add(valLabel, 0, 1);
+        tile.Controls.Add(inner);
+        return tile;
     }
 
-    private static FlowLayoutPanel MakeRowPanel(int width, int height) => new()
+    private static TableLayoutPanel MakeButtonGrid(params ModernButton[] buttons)
     {
-        FlowDirection = FlowDirection.LeftToRight,
-        WrapContents = false,
-        AutoSize = true,
-        MinimumSize = new Size(width, height),
-        BackColor = Color.Transparent,
-        Margin = new Padding(0, 0, 0, 4)
-    };
+        var grid = new TableLayoutPanel
+        {
+            ColumnCount = buttons.Length,
+            RowCount = 1,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 8)
+        };
+        float pct = 100f / Math.Max(1, buttons.Length);
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, pct));
+            buttons[i].Dock = DockStyle.Fill;
+            buttons[i].Margin = new Padding(i == 0 ? 0 : 3, 0, i == buttons.Length - 1 ? 0 : 3, 0);
+            grid.Controls.Add(buttons[i], i, 0);
+        }
+        return grid;
+    }
 
     private static Label MakeFieldLabel(string text) => new()
     {
@@ -1087,75 +1357,41 @@ public sealed class MainForm : Form
         Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
         ForeColor = FgSecondary,
         AutoSize = true,
-        Margin = new Padding(0, 6, 0, 4)
+        Margin = new Padding(0, 4, 0, 5)
     };
 
-    private static Panel MakeMetricTile(string title, Color valColor, out Label valLabel)
+    private static ModernButton MakePillButton(string text, Color bg, Color hover, Color fg, int width) => new()
     {
-        var p = new Panel { Dock = DockStyle.Fill, BackColor = BgInput, Margin = new Padding(3), Padding = new Padding(6) };
-        var lblT = new Label { Text = title, Font = new Font("Segoe UI", 8f), ForeColor = FgMuted, Dock = DockStyle.Top, Height = 16 };
-        valLabel = new Label { Text = "--", Font = new Font("Segoe UI", 11f, FontStyle.Bold), ForeColor = valColor, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-        p.Controls.Add(valLabel);
-        p.Controls.Add(lblT);
-        return p;
-    }
+        Text = text,
+        FillColor = bg,
+        HoverColor = hover,
+        ForeColor = fg,
+        BorderColor = BorderSubtle,
+        CornerRadius = 8,
+        Width = width,
+        Height = 32,
+        Font = new Font("Segoe UI", 8.5f, FontStyle.Bold)
+    };
 
-    private static Button MakePillButton(string text, Color bg, Color fg, float fontSize)
+    private static ModernButton MakeGridButton(string text, Color bg, Color fg) => new()
     {
-        var b = new Button
-        {
-            Text = text,
-            BackColor = bg,
-            ForeColor = fg,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", fontSize, FontStyle.Bold),
-            AutoSize = true,
-            Padding = new Padding(8, 3, 8, 3),
-            Margin = new Padding(0, 0, 6, 4),
-            Cursor = Cursors.Hand
-        };
-        b.FlatAppearance.BorderSize = 0;
-        return b;
-    }
+        Text = text,
+        FillColor = bg,
+        HoverColor = BgBtnHover,
+        ForeColor = fg,
+        BorderColor = BorderSubtle,
+        CornerRadius = 8,
+        Height = 34,
+        Dock = DockStyle.Top,
+        Font = new Font("Segoe UI", 8.5f, FontStyle.Bold)
+    };
 
-    private static Button MakeFullButton(string text, Color bg, Color fg)
+    private static void StyleChoice(ModernButton b, bool active)
     {
-        var b = new Button
-        {
-            Text = text,
-            BackColor = bg,
-            ForeColor = fg,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            Dock = DockStyle.Fill,
-            Margin = new Padding(3, 0, 3, 0),
-            Cursor = Cursors.Hand
-        };
-        b.FlatAppearance.BorderSize = 1;
-        b.FlatAppearance.BorderColor = BorderSubtle;
-        return b;
-    }
-
-    private static Button MakeChoiceButton(string text)
-    {
-        var b = new Button
-        {
-            Text = text,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-            AutoSize = true,
-            Padding = new Padding(8, 3, 8, 3),
-            Margin = new Padding(0, 0, 6, 2),
-            Cursor = Cursors.Hand
-        };
-        b.FlatAppearance.BorderSize = 1;
-        return b;
-    }
-
-    private static void StyleChoice(Button b, bool active)
-    {
-        b.BackColor = active ? Color.FromArgb(0x02, 0x84, 0xC7) : BgInput;
+        b.FillColor = active ? BgActive : BgTile;
+        b.HoverColor = active ? BgActiveHover : BgBtn;
         b.ForeColor = active ? Color.White : FgSecondary;
-        b.FlatAppearance.BorderColor = active ? AccentCyan : BorderSubtle;
+        b.BorderColor = active ? AccentCyan : BorderSubtle;
+        b.Invalidate();
     }
 }
