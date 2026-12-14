@@ -10,6 +10,9 @@ public sealed class MainForm : Form
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
     private static readonly Color BgRoot = Color.FromArgb(0x0B, 0x0F, 0x17);
     private static readonly Color BgCard = Color.FromArgb(0x13, 0x1B, 0x2E);
     private static readonly Color BgTile = Color.FromArgb(0x0F, 0x17, 0x2A);
@@ -34,6 +37,8 @@ public sealed class MainForm : Form
     private readonly ToolStripMenuItem _miPause;
     private readonly System.Windows.Forms.Timer _recTimer;
     private readonly string _versionName;
+    private readonly EventWaitHandle? _showEvent;
+    private readonly CancellationTokenSource _showListenerCts = new();
 
     private bool _allowRealClose;
     private bool _toolsExpandedInNormal;
@@ -63,7 +68,7 @@ public sealed class MainForm : Form
     private ModernButton _btnDlBurst = null!;
     private ModernButton _btnUlBurst = null!;
     private readonly List<ModernButton> _burstBtns = [];
-    private readonly int[] _burstSizes = [1, 3, 5, 10, 25, 50];
+    private readonly int[] _burstSizes = [1, 2, 3, 5, 10, 25, 50, 100];
 
     // Session Recorder & Saved Logs
     private RoundedCard _sessionCard = null!;
@@ -79,6 +84,7 @@ public sealed class MainForm : Form
 
     // Advanced controls
     private TextBox _txtTarget = null!;
+    private TableLayoutPanel _customTargetsTable = null!;
     private ModernButton _btnModeFull = null!, _btnModeTcp = null!;
     private readonly List<ModernButton> _intervalBtns = [];
     private readonly int[] _intervals = [2, 5, 10, 15, 30];
@@ -90,13 +96,14 @@ public sealed class MainForm : Form
     private ModernButton _btnAutoRefOn = null!, _btnAutoRefOff = null!;
     private ModernButton _btnBootOn = null!, _btnBootOff = null!;
 
-    public MainForm(bool startMinimized)
+    public MainForm(bool startMinimized, EventWaitHandle? showEvent = null)
     {
+        _showEvent = showEvent;
         _prefs = AppPrefs.Load();
         _engine = new MonitorEngine(_prefs);
         _versionName = Assembly.GetExecutingAssembly().GetName().Version is Version v
             ? $"{v.Major}.{v.Minor}"
-            : "2.5";
+            : "2.6";
 
         Text = $"NetPulse v{_versionName}";
         Size = new Size(580, 840);
@@ -156,6 +163,7 @@ public sealed class MainForm : Form
             UpdateLiveUi();
         });
 
+        StartSingleInstanceListener();
         _engine.Start();
         UpdateLiveUi();
 
@@ -202,12 +210,33 @@ public sealed class MainForm : Form
         base.OnFormClosing(e);
     }
 
+    private void StartSingleInstanceListener()
+    {
+        if (_showEvent == null) return;
+        var ct = _showListenerCts.Token;
+        _ = Task.Run(() =>
+        {
+            var handles = new WaitHandle[] { _showEvent, ct.WaitHandle };
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    int idx = WaitHandle.WaitAny(handles);
+                    if (idx == 0) SafeUi(ShowDashboard);
+                    else break;
+                }
+            }
+            catch { }
+        });
+    }
+
     private void ShowDashboard()
     {
         ShowInTaskbar = true;
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
+        try { SetForegroundWindow(Handle); } catch { }
         _engine.SetUiVisible(true);
         UpdateLiveUi();
         UpdateRecorderUi();
@@ -216,6 +245,7 @@ public sealed class MainForm : Form
     private void ExitApp()
     {
         _allowRealClose = true;
+        try { _showListenerCts.Cancel(); _showListenerCts.Dispose(); } catch { }
         _recTimer.Stop();
         _engine.StopAndSaveOnExit();
         _trayIcon.Visible = false;
@@ -459,16 +489,20 @@ public sealed class MainForm : Form
         _toolsBody = MakeInnerStack();
         _toolsBody.Margin = new Padding(0, 8, 0, 0);
 
-        var burstRowBtns = new List<ModernButton>();
-        foreach (int mb in _burstSizes)
+        var burstRow1 = new List<ModernButton>();
+        var burstRow2 = new List<ModernButton>();
+        for (int i = 0; i < _burstSizes.Length; i++)
         {
+            int mb = _burstSizes[i];
             var b = MakeGridButton($"{mb}MB", BgTile, FgSecondary);
             b.Height = 30;
             b.Click += (_, _) => { _prefs.BurstMb = mb; _prefs.Save(); RefreshConfigButtons(); };
             _burstBtns.Add(b);
-            burstRowBtns.Add(b);
+            if (i < 4) burstRow1.Add(b); else burstRow2.Add(b);
         }
-        AddStackRow(_toolsBody, MakeButtonGrid(burstRowBtns.ToArray()));
+        var bg1 = MakeButtonGrid(burstRow1.ToArray()); bg1.Margin = new Padding(0, 0, 0, 5);
+        AddStackRow(_toolsBody, bg1);
+        AddStackRow(_toolsBody, MakeButtonGrid(burstRow2.ToArray()));
 
         _btnDlBurst = MakeGridButton("↓ Download (3MB)", BgBtn, AccentGreen);
         _btnDlBurst.Click += async (_, _) => await RunDiagAsync(() => NetworkProber.RunDownloadBurstAsync(_prefs.BurstMb), $"Running {_prefs.BurstMb}MB download burst…");
@@ -580,6 +614,11 @@ public sealed class MainForm : Form
         var pg1 = MakeButtonGrid(pRow1.ToArray()); pg1.Margin = new Padding(0, 0, 0, 5);
         AddStackRow(probeBody, pg1);
         AddStackRow(probeBody, MakeButtonGrid(pRow2.ToArray()));
+
+        _customTargetsTable = MakeInnerStack();
+        _customTargetsTable.Margin = new Padding(0, 0, 0, 4);
+        AddStackRow(probeBody, _customTargetsTable);
+        RebuildCustomTargetChips();
 
         var btnCompare = MakeGridButton("Compare 4 Targets (Cloudflare • Google • Mullvad • GitHub)", BgBtn, AccentCyan);
         btnCompare.Margin = new Padding(0, 0, 0, 6);
@@ -718,7 +757,48 @@ public sealed class MainForm : Form
         _prefs.Save();
         _txtTarget.Text = clean;
         _lblTargetInfo.Text = clean;
+        RebuildCustomTargetChips();
         _engine.ReloadConfig();
+    }
+
+    private void RebuildCustomTargetChips()
+    {
+        if (_customTargetsTable == null) return;
+        _customTargetsTable.SuspendLayout();
+        var oldControls = _customTargetsTable.Controls.Cast<Control>().ToList();
+        _customTargetsTable.Controls.Clear();
+        foreach (var c in oldControls) c.Dispose();
+        _customTargetsTable.RowStyles.Clear();
+        _customTargetsTable.RowCount = 0;
+
+        if (_prefs.CustomTargets.Count == 0)
+        {
+            _customTargetsTable.Visible = false;
+            _customTargetsTable.ResumeLayout();
+            return;
+        }
+
+        _customTargetsTable.Visible = true;
+        AddStackRow(_customTargetsTable, MakeFieldLabel("Saved Custom Targets"));
+        for (int i = 0; i < _prefs.CustomTargets.Count; i += 3)
+        {
+            var rowBtns = new List<ModernButton>();
+            for (int j = i; j < Math.Min(i + 3, _prefs.CustomTargets.Count); j++)
+            {
+                string custom = _prefs.CustomTargets[j];
+                bool selected = custom.Equals(_prefs.Target, StringComparison.OrdinalIgnoreCase);
+                var chip = MakeGridButton(custom, selected ? BgActive : BgTile, selected ? Color.White : FgSecondary);
+                chip.BorderColor = selected ? AccentCyan : BorderSubtle;
+                chip.Height = 28;
+                chip.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+                chip.Click += (_, _) => { _txtTarget.Text = custom; ApplyTarget(custom); };
+                rowBtns.Add(chip);
+            }
+            var grid = MakeButtonGrid(rowBtns.ToArray());
+            grid.Margin = new Padding(0, 0, 0, 5);
+            AddStackRow(_customTargetsTable, grid);
+        }
+        _customTargetsTable.ResumeLayout();
     }
 
     private void SetStartWithWindows(bool enabled)
@@ -820,7 +900,16 @@ public sealed class MainForm : Form
 
         int mAvg = _prefs.MetricAvgCount;
         int sc = res.NotifScore(mAvg);
-        string spd = _prefs.IsSpeedEnabled ? $" ↕{ProbeResult.FormatCleanSpeed(_engine.CurrentRxBps + _engine.CurrentTxBps)}" : "";
+        long rx = _engine.CurrentRxBps;
+        long tx = _engine.CurrentTxBps;
+        string spd;
+        if (!_prefs.IsSpeedEnabled)
+            spd = "";
+        else if (!_prefs.IsProMode || _prefs.SpeedMode == AppPrefs.SPEED_TOTAL)
+            spd = $" ↕{ProbeResult.FormatCleanSpeed(rx + tx)}";
+        else
+            spd = $" ↓{ProbeResult.FormatCleanSpeed(rx)} ↑{ProbeResult.FormatCleanSpeed(tx)}";
+
         if (!_prefs.IsProMode)
         {
             string tip = $"NetPulse {sc}%{spd}{rec}";
@@ -830,6 +919,7 @@ public sealed class MainForm : Form
         var parts = new List<string> { $"{sc}%" };
         if (_prefs.ProShowTcp) parts.Add($"T:{(res.NotifTcpMs(mAvg) > 0 ? res.NotifTcpMs(mAvg) + "ms" : "ERR")}");
         if (_prefs.ProShowRd && res.RealAttempted) parts.Add($"RD:{(res.NotifRealMs(mAvg) > 0 ? res.NotifRealMs(mAvg) + "ms" : "ERR")}");
+        if (_prefs.ProShowJitter) parts.Add($"J:{res.NotifJitterMs(mAvg)}ms");
         if (_prefs.ProShowLoss) parts.Add($"L:{res.LossPercent}%");
         string full = string.Join(" ", parts) + spd + rec;
         return full.Length > 63 ? full[..63] : full;
@@ -859,7 +949,9 @@ public sealed class MainForm : Form
     private void RebuildSavedLogs()
     {
         _savedLogsTable.SuspendLayout();
+        var oldControls = _savedLogsTable.Controls.Cast<Control>().ToList();
         _savedLogsTable.Controls.Clear();
+        foreach (var c in oldControls) c.Dispose();
         _savedLogsTable.RowStyles.Clear();
         _savedLogsTable.RowCount = 0;
 
@@ -967,6 +1059,22 @@ public sealed class MainForm : Form
             if (nl != log.Label) { SessionRecorder.UpdateLogLabel(log.Id, nl); RebuildSavedLogs(); }
             dlg.Close();
         };
+        var bCopy = MakeGridButton("Copy .md", BgBtn, AccentCyan);
+        bCopy.Click += (_, _) =>
+        {
+            string nl = txtLabel.Text.Trim();
+            var toCopy = log;
+            if (nl != log.Label) { toCopy = SessionRecorder.UpdateLogLabel(log.Id, nl) ?? log; RebuildSavedLogs(); }
+            try
+            {
+                Clipboard.SetText(SessionRecorder.BuildMarkdown(toCopy));
+                bCopy.Text = "✓ Copied";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(dlg, $"Copy failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
         var bExp = MakeGridButton("Export .md", BgActive, Color.White);
         bExp.HoverColor = BgActiveHover;
         bExp.BorderColor = AccentCyan;
@@ -978,7 +1086,7 @@ public sealed class MainForm : Form
             ExportLog(toExp);
             dlg.Close();
         };
-        AddStackRow(body, MakeButtonGrid(bClose, bExp));
+        AddStackRow(body, MakeButtonGrid(bClose, bCopy, bExp));
         dlg.Controls.Add(body);
         dlg.ShowDialog(this);
     }
@@ -1105,9 +1213,12 @@ public sealed class MainForm : Form
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (now - _prefs.LastUpdateCheckMs < 6L * 3600L * 1000L) return;
-        _prefs.LastUpdateCheckMs = now;
-        _prefs.Save();
         var info = await UpdateChecker.CheckLatestAsync(_versionName);
+        if (info.Ok)
+        {
+            _prefs.LastUpdateCheckMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _prefs.Save();
+        }
         if (info.Ok && info.HasUpdate) ShowUpdateDialog(info);
     }
 

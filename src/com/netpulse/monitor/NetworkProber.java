@@ -26,6 +26,8 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import java.util.Collections;
 
+import org.json.JSONObject;
+
 public final class NetworkProber {
 
     private static final int TCP_TIMEOUT_MS = 2500;
@@ -108,7 +110,7 @@ public final class NetworkProber {
     }
 
     public static ParsedTarget parseTarget(String input) {
-        String s = input == null ? "" : input.trim();
+        String s = input == null ? "" : input.replaceAll("[\\r\\n\\t]+", "").trim();
         if (s.isEmpty()) s = "cp.cloudflare.com:443";
 
         boolean explicitHttp = false;
@@ -148,7 +150,8 @@ public final class NetworkProber {
             }
         }
 
-        host = host.trim();
+        host = host.replaceAll("\\s+", "");
+        path = path.replaceAll("\\s+", "");
         if (host.isEmpty()) host = "cp.cloudflare.com";
 
         boolean isIp = IPV4_PATTERN.matcher(host).matches() || host.contains(":");
@@ -317,6 +320,7 @@ public final class NetworkProber {
                             try {
                                 SSLParameters params = ssl.getSSLParameters();
                                 params.setServerNames(Collections.singletonList(new SNIHostName(target.host)));
+                                params.setEndpointIdentificationAlgorithm("HTTPS");
                                 ssl.setSSLParameters(params);
                             } catch (Exception ignored) {}
                         }
@@ -327,7 +331,7 @@ public final class NetworkProber {
                     OutputStream out = activeSock.getOutputStream();
                     String req = "HEAD " + target.path + " HTTP/1.1\r\n"
                             + "Host: " + target.host + "\r\n"
-                            + "User-Agent: NetPulse/1.0\r\n"
+                            + "User-Agent: NetPulse/2.6\r\n"
                             + "Connection: close\r\n\r\n";
                     out.write(req.getBytes(StandardCharsets.US_ASCII));
                     out.flush();
@@ -587,18 +591,20 @@ public final class NetworkProber {
 
     public static String checkPublicIpAndVpn() {
         // First try Mullvad's JSON endpoint (great for Mullvad users, works for any ISP/VPN too)
+        HttpURLConnection conn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) new URL("https://am.i.mullvad.net/json").openConnection();
+            conn = (HttpURLConnection) new URL("https://am.i.mullvad.net/json").openConnection();
             conn.setConnectTimeout(4500);
             conn.setReadTimeout(4500);
-            conn.setRequestProperty("User-Agent", "NetPulse/1.0");
+            conn.setRequestProperty("User-Agent", "NetPulse/2.6");
             if (conn.getResponseCode() == 200) {
                 String body = readAll(conn.getInputStream());
-                String ip = extractJsonString(body, "ip");
-                String country = extractJsonString(body, "country");
-                String city = extractJsonString(body, "city");
-                String org = extractJsonString(body, "organization");
-                boolean isMullvad = body.contains("\"mullvad_exit_ip\":true") || body.contains("\"mullvad_exit_ip\": true");
+                JSONObject json = new JSONObject(body);
+                String ip = json.optString("ip", "").trim();
+                String country = json.optString("country", "").trim();
+                String city = json.optString("city", "").trim();
+                String org = json.optString("organization", "").trim();
+                boolean isMullvad = json.optBoolean("mullvad_exit_ip", false);
                 StringBuilder sb = new StringBuilder();
                 sb.append("IP: ").append(ip.isEmpty() ? "?" : ip);
                 if (!country.isEmpty()) {
@@ -610,15 +616,20 @@ public final class NetworkProber {
                 sb.append("\nMullvad Exit: ").append(isMullvad ? "YES (Protected)" : "No");
                 return sb.toString();
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
 
         // Fallback to Cloudflare trace
+        HttpURLConnection cfConn = null;
         try {
-            HttpURLConnection conn = (HttpURLConnection) new URL("https://1.1.1.1/cdn-cgi/trace").openConnection();
-            conn.setConnectTimeout(4500);
-            conn.setReadTimeout(4500);
-            if (conn.getResponseCode() == 200) {
-                String body = readAll(conn.getInputStream());
+            cfConn = (HttpURLConnection) new URL("https://1.1.1.1/cdn-cgi/trace").openConnection();
+            cfConn.setConnectTimeout(4500);
+            cfConn.setReadTimeout(4500);
+            cfConn.setRequestProperty("User-Agent", "NetPulse/2.6");
+            if (cfConn.getResponseCode() == 200) {
+                String body = readAll(cfConn.getInputStream());
                 String ip = extractTrace(body, "ip=");
                 String loc = extractTrace(body, "loc=");
                 String colo = extractTrace(body, "colo=");
@@ -626,6 +637,8 @@ public final class NetworkProber {
             }
         } catch (Exception e) {
             return "IP Check Failed: " + shortMsg(e);
+        } finally {
+            if (cfConn != null) cfConn.disconnect();
         }
         return "IP Check Failed (no international access)";
     }
@@ -647,7 +660,7 @@ public final class NetworkProber {
                 conn = (HttpURLConnection) new URL(u).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(readTimeoutMs);
-                conn.setRequestProperty("User-Agent", "NetPulse/1.0");
+                conn.setRequestProperty("User-Agent", "NetPulse/2.6");
                 int code = conn.getResponseCode();
                 if (code != 200) continue;
 
@@ -691,7 +704,7 @@ public final class NetworkProber {
             conn.setReadTimeout(timeoutMs);
             conn.setFixedLengthStreamingMode(targetBytes);
             conn.setRequestProperty("Content-Type", "application/octet-stream");
-            conn.setRequestProperty("User-Agent", "NetPulse/1.0");
+            conn.setRequestProperty("User-Agent", "NetPulse/2.6");
 
             byte[] chunk = new byte[32768];
             for (int i = 0; i < chunk.length; i++) chunk[i] = (byte) (i & 0xFF);
@@ -755,19 +768,6 @@ public final class NetworkProber {
         }
         br.close();
         return sb.toString();
-    }
-
-    private static String extractJsonString(String json, String key) {
-        String needle = "\"" + key + "\"";
-        int idx = json.indexOf(needle);
-        if (idx < 0) return "";
-        int colon = json.indexOf(':', idx + needle.length());
-        if (colon < 0) return "";
-        int q1 = json.indexOf('"', colon + 1);
-        if (q1 < 0) return "";
-        int q2 = json.indexOf('"', q1 + 1);
-        if (q2 < 0) return "";
-        return json.substring(q1 + 1, q2);
     }
 
     private static String extractTrace(String body, String prefix) {
@@ -844,6 +844,7 @@ public final class NetworkProber {
                     try {
                         SSLParameters params = ssl.getSSLParameters();
                         params.setServerNames(Collections.singletonList(new SNIHostName(target.host)));
+                        params.setEndpointIdentificationAlgorithm("HTTPS");
                         ssl.setSSLParameters(params);
                     } catch (Exception ignored) {}
                 }
@@ -854,7 +855,7 @@ public final class NetworkProber {
             OutputStream out = activeSock.getOutputStream();
             String req = "HEAD " + target.path + " HTTP/1.1\r\n"
                     + "Host: " + target.host + "\r\n"
-                    + "User-Agent: NetPulse/1.0\r\n"
+                    + "User-Agent: NetPulse/2.6\r\n"
                     + "Connection: close\r\n\r\n";
             out.write(req.getBytes(StandardCharsets.US_ASCII));
             out.flush();

@@ -108,9 +108,9 @@ public sealed class SparklineControl : Control
         // Dynamic relative X-axis labels
         float timeY = h - 14f;
         float nowX = w - padR;
-        var sfRight = new StringFormat { Alignment = StringAlignment.Far };
-        var sfCenter = new StringFormat { Alignment = StringAlignment.Center };
-        var sfLeft = new StringFormat { Alignment = StringAlignment.Near };
+        using var sfRight = new StringFormat { Alignment = StringAlignment.Far };
+        using var sfCenter = new StringFormat { Alignment = StringAlignment.Center };
+        using var sfLeft = new StringFormat { Alignment = StringAlignment.Near };
         g.DrawString("now", labelFont, labelBrush, nowX, timeY, sfRight);
 
         long spanSec = Math.Max(1L, spanMs / 1000L);

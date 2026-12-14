@@ -6,6 +6,20 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.7] — 2026-12-14
+
+### Android & Windows Reliability, TLS Verification, and UX Improvements
+- **Android**:
+  - Added **Copy .md** and **Share** buttons to Session Log details, plus safer `SessionRecorder` persistence.
+  - Enabled strict HTTPS hostname verification (`EndpointIdentificationAlgorithm("HTTPS")`), proper `HttpURLConnection` cleanup, and `org.json.JSONObject` parsing in `NetworkProber`.
+  - Hardened `BootReceiver`, `NetMonitorService` receiver registration (`RECEIVER_NOT_EXPORTED` on Android 13+), monotonic `elapsedRealtime()` speed tracking, and notification speed deduplication.
+  - Fixed Compare dialog executor shutdown on dismiss and aligned warmup probe count text (`6 probes`).
+- **Windows**:
+  - Added single-instance window activation (`SetForegroundWindow` via `EventWaitHandle`), `2 MB` and `100 MB` burst options, and saved Custom Target chips in the dashboard.
+  - Improved `NetworkProber`, `MonitorEngine`, `SessionRecorder`, `SparklineControl`, `TrayIconRenderer`, and `UpdateChecker` reliability.
+
+---
+
 ## [v2.6] — 2026-12-07
 
 ### Android Quick Settings Tile Polish

@@ -49,6 +49,15 @@ public sealed class NetworkProber
         Timeout = TimeSpan.FromSeconds(30)
     };
 
+    private static readonly HttpClient BurstHttp = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromSeconds(30),
+        ConnectTimeout = TimeSpan.FromSeconds(6)
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan
+    };
+
     public long ResetWindow()
     {
         lock (_lock)
@@ -81,7 +90,7 @@ public sealed class NetworkProber
 
     public static ParsedTarget ParseTarget(string? input)
     {
-        string s = (input ?? "").Trim();
+        string s = Regex.Replace(input ?? "", @"[\r\n\t]+", "").Trim();
         if (string.IsNullOrEmpty(s)) s = "cp.cloudflare.com:443";
 
         bool explicitHttp = false;
@@ -128,7 +137,8 @@ public sealed class NetworkProber
             }
         }
 
-        host = host.Trim();
+        host = Regex.Replace(host, @"\s+", "");
+        path = Regex.Replace(path, @"\s+", "");
         if (string.IsNullOrEmpty(host)) host = "cp.cloudflare.com";
 
         bool isIp = IPAddress.TryParse(host, out _);
@@ -372,7 +382,7 @@ public sealed class NetworkProber
                             activeStream = ssl;
                         }
 
-                        string req = $"HEAD {target.Path} HTTP/1.1\r\nHost: {target.Host}\r\nUser-Agent: NetPulse/2.4\r\nConnection: close\r\n\r\n";
+                        string req = $"HEAD {target.Path} HTTP/1.1\r\nHost: {target.Host}\r\nUser-Agent: NetPulse/2.6\r\nConnection: close\r\n\r\n";
                         byte[] reqBytes = Encoding.ASCII.GetBytes(req);
                         await activeStream.WriteAsync(reqBytes, realCts.Token);
                         await activeStream.FlushAsync(realCts.Token);
@@ -467,12 +477,21 @@ public sealed class NetworkProber
             avg2JitterMs = ComputeLastNIntAvg(_recentJitters, 2, jitterMs);
             avg3JitterMs = ComputeLastNIntAvg(_recentJitters, 3, jitterMs);
 
-            (score, grade) = ComputeQualityScore(doReal, dnsPoisoned, tcpOk, realOk, tcpMs, realMs, avgTcpMs, avgRealMs, jitterMs, lossPercent);
+            (score, grade) = ComputeQualityScore(transportLabel, doReal, overallSuccess, dnsPoisoned, tcpOk, realOk, tcpMs, realMs, avgTcpMs, avgRealMs, jitterMs, lossPercent);
 
-            _recentScores.AddLast(score);
-            while (_recentScores.Count > 3) _recentScores.RemoveFirst();
-            avg2Score = ComputeLastNIntAvg(_recentScores, 2, score);
-            avg3Score = ComputeLastNIntAvg(_recentScores, 3, score);
+            if (transportLabel == "No Network")
+            {
+                _recentScores.Clear();
+                avg2Score = 0;
+                avg3Score = 0;
+            }
+            else
+            {
+                _recentScores.AddLast(score);
+                while (_recentScores.Count > 3) _recentScores.RemoveFirst();
+                avg2Score = ComputeLastNIntAvg(_recentScores, 2, score);
+                avg3Score = ComputeLastNIntAvg(_recentScores, 3, score);
+            }
         }
 
         return new ProbeResult(
@@ -511,33 +530,41 @@ public sealed class NetworkProber
     }
 
     private static (int Score, string Grade) ComputeQualityScore(
-        bool doReal, bool dnsPoisoned, bool tcpOk, bool realOk,
+        string transportLabel, bool doReal, bool overallSuccess, bool dnsPoisoned, bool tcpOk, bool realOk,
         int tcpMs, int realMs, int avgTcpMs, int avgRealMs, int jitterMs, int lossPercent)
     {
-        if (dnsPoisoned) return (5, "INTRANET");
-        if (lossPercent >= 100) return (0, "OFFLINE");
-        if (doReal && tcpOk && !realOk && avgRealMs <= 0) return (12, "INTRANET");
-        if (!tcpOk && avgTcpMs <= 0) return (0, "OFFLINE");
+        if (transportLabel == "No Network") return (0, "OFFLINE");
+        if (dnsPoisoned) return (1, "INTRANET");
+        if (doReal && tcpOk && !realOk && avgRealMs <= 0) return (2, "INTRANET");
+        if (!overallSuccess && lossPercent >= 100) return (0, "OFFLINE");
 
-        int effReal = realOk ? realMs : (avgRealMs > 0 ? avgRealMs : 2500);
-        int effTcp = tcpOk ? tcpMs : (avgTcpMs > 0 ? avgTcpMs : 1500);
-        double latency = doReal ? effReal : effTcp;
-        double refMs = doReal ? 450.0 : 180.0;
+        // Exact 1:1 match with Android Log-Logistic (Log-Sigmoid) Quality Score:
+        //   Score = 100 / (1 + (I / 1.35)^1.55), clamped to [1, 99] while connected.
+        int primaryMs = doReal
+            ? (realMs > 0 ? realMs : (avgRealMs > 0 ? avgRealMs : (tcpMs > 0 ? tcpMs * 2 : 1800)))
+            : (tcpMs > 0 ? tcpMs : (avgTcpMs > 0 ? avgTcpMs : 900));
 
-        // Log-logistic curve: asymptotic 1..99% so slow-but-working VPNs never falsely read 0% OFFLINE
-        double latScore = 100.0 / (1.0 + Math.Pow(Math.Max(1.0, latency) / refMs, 1.45));
-        double jitFactor = 1.0 / (1.0 + Math.Pow(Math.Max(0.0, jitterMs) / 140.0, 1.3));
-        double lossFactor = Math.Pow(Math.Max(0.0, 1.0 - (lossPercent / 100.0)), 1.6);
+        double lat = doReal
+            ? Math.Max(0.0, primaryMs - 30.0) / 300.0
+            : Math.Max(0.0, primaryMs - 15.0) / 150.0;
+        double jit = Math.Max(0.0, jitterMs) / 100.0;
+        double lossOdds = (lossPercent / Math.Max(0.5, 100.0 - lossPercent)) * 6.0;
 
-        double raw = latScore * (0.72 + 0.28 * jitFactor) * lossFactor;
-        if (!tcpOk || (doReal && !realOk)) raw *= 0.65;
+        double impairment = 0.55 * lat + 0.30 * jit + 1.0 * lossOdds;
 
-        int score = Math.Clamp((int)Math.Round(raw), 1, 99);
+        if (doReal && tcpMs > 0 && realMs > 0 && realMs > (tcpMs * 5 + 400))
+            impairment += 0.45;
+        if (!overallSuccess)
+            impairment += 0.65;
+
+        int score = impairment <= 0.001
+            ? 99
+            : Math.Clamp((int)Math.Round(100.0 / (1.0 + Math.Pow(impairment / 1.35, 1.55))), 1, 99);
+
         string grade = score >= 82 ? "EXCELLENT"
             : score >= 65 ? "GOOD"
             : score >= 42 ? "FAIR"
-            : score >= 20 ? "POOR"
-            : "BAD";
+            : "POOR";
         return (score, grade);
     }
 
@@ -617,7 +644,7 @@ public sealed class NetworkProber
                     await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = target.Host }, rCts.Token);
                     active = ssl;
                 }
-                byte[] req = Encoding.ASCII.GetBytes($"HEAD {target.Path} HTTP/1.1\r\nHost: {target.Host}\r\nUser-Agent: NetPulse/2.4\r\nConnection: close\r\n\r\n");
+                byte[] req = Encoding.ASCII.GetBytes($"HEAD {target.Path} HTTP/1.1\r\nHost: {target.Host}\r\nUser-Agent: NetPulse/2.6\r\nConnection: close\r\n\r\n");
                 await active.WriteAsync(req, rCts.Token);
                 await active.FlushAsync(rCts.Token);
                 using var sr = new StreamReader(active, Encoding.ASCII, leaveOpen: true);
@@ -649,7 +676,7 @@ public sealed class NetworkProber
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://am.i.mullvad.net/json");
-            req.Headers.UserAgent.ParseAdd("NetPulse/2.4");
+            req.Headers.UserAgent.ParseAdd("NetPulse/2.6");
             using var resp = await SharedHttp.SendAsync(req, ct);
             if (resp.IsSuccessStatusCode)
             {
@@ -682,51 +709,119 @@ public sealed class NetworkProber
 
     public static async Task<string> RunDownloadBurstAsync(int mb, CancellationToken ct = default)
     {
-        long bytes = (long)Math.Clamp(mb, 1, 100) * 1024L * 1024L;
-        try
+        int mbClamped = Math.Clamp(mb, 1, 100);
+        long bytes = mbClamped * 1024L * 1024L;
+        int maxSec = Math.Max(20, mbClamped * 3);
+        string[] urls =
+        [
+            $"https://speed.cloudflare.com/__down?bytes={bytes}",
+            $"https://proof.ovh.net/files/{(mbClamped >= 10 ? "10Mb.dat" : "1Mb.dat")}"
+        ];
+
+        foreach (string u in urls)
         {
-            var sw = Stopwatch.StartNew();
-            using var resp = await SharedHttp.GetAsync($"https://speed.cloudflare.com/__down?bytes={bytes}", HttpCompletionOption.ResponseHeadersRead, ct);
-            resp.EnsureSuccessStatusCode();
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-            byte[] buf = new byte[65536];
             long total = 0;
-            int n;
-            while ((n = await stream.ReadAsync(buf, ct)) > 0) total += n;
-            sw.Stop();
-            double sec = Math.Max(0.05, sw.Elapsed.TotalSeconds);
-            double mbpsBytes = (total / (1024.0 * 1024.0)) / sec;
-            return string.Format(CultureInfo.InvariantCulture,
-                "↓ Download Burst: {0:F2} MB/s ({1:F2} MB in {2:F2}s)",
-                mbpsBytes, total / (1024.0 * 1024.0), sec);
+            Stopwatch? transferSw = null;
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(maxSec));
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, u);
+                req.Headers.UserAgent.ParseAdd("NetPulse/2.6");
+                using var resp = await BurstHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
+                if (!resp.IsSuccessStatusCode) continue;
+                await using var stream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token);
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = await stream.ReadAsync(buf, timeoutCts.Token)) > 0)
+                {
+                    transferSw ??= Stopwatch.StartNew();
+                    total += n;
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && total > 0)
+            {
+                // Reached max duration cap with partial data — report measured throughput
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (total > 0 && transferSw != null)
+            {
+                transferSw.Stop();
+                double sec = Math.Max(0.05, transferSw.Elapsed.TotalSeconds);
+                double mbVal = total / (1024.0 * 1024.0);
+                double mbpsBytes = mbVal / sec;
+                return string.Format(CultureInfo.InvariantCulture,
+                    "↓ Download Burst: {0:F2} MB/s ({1:F2} MB in {2:F2}s)",
+                    mbpsBytes, mbVal, sec);
+            }
         }
-        catch (Exception e)
-        {
-            return "Download burst failed: " + ShortMsg(e);
-        }
+        return "Download burst failed (blocked or timed out)";
     }
 
     public static async Task<string> RunUploadBurstAsync(int mb, CancellationToken ct = default)
     {
-        int totalBytes = Math.Clamp(mb, 1, 100) * 1024 * 1024;
+        int mbClamped = Math.Clamp(mb, 1, 100);
+        long totalBytes = mbClamped * 1024L * 1024L;
+        int maxSec = Math.Max(20, mbClamped * 3);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(maxSec));
         try
         {
-            byte[] payload = new byte[totalBytes];
-            Array.Fill(payload, (byte)0x5A);
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://speed.cloudflare.com/__up");
+            req.Headers.UserAgent.ParseAdd("NetPulse/2.6");
+            req.Content = new ChunkedBurstContent(totalBytes);
             var sw = Stopwatch.StartNew();
-            using var content = new ByteArrayContent(payload);
-            using var resp = await SharedHttp.PostAsync("https://speed.cloudflare.com/__up", content, ct);
+            using var resp = await BurstHttp.SendAsync(req, timeoutCts.Token);
             resp.EnsureSuccessStatusCode();
             sw.Stop();
             double sec = Math.Max(0.05, sw.Elapsed.TotalSeconds);
-            double mbpsBytes = (totalBytes / (1024.0 * 1024.0)) / sec;
+            double mbVal = totalBytes / (1024.0 * 1024.0);
+            double mbpsBytes = mbVal / sec;
             return string.Format(CultureInfo.InvariantCulture,
                 "↑ Upload Burst: {0:F2} MB/s ({1:F2} MB in {2:F2}s)",
-                mbpsBytes, totalBytes / (1024.0 * 1024.0), sec);
+                mbpsBytes, mbVal, sec);
         }
         catch (Exception e)
         {
             return "Upload burst failed: " + ShortMsg(e);
+        }
+    }
+
+    private sealed class ChunkedBurstContent : HttpContent
+    {
+        private readonly long _totalBytes;
+
+        public ChunkedBurstContent(long totalBytes)
+        {
+            _totalBytes = totalBytes;
+            Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+        {
+            byte[] chunk = new byte[32768];
+            for (int i = 0; i < chunk.Length; i++) chunk[i] = (byte)(i & 0xFF);
+            long remaining = _totalBytes;
+            while (remaining > 0)
+            {
+                int toWrite = (int)Math.Min(chunk.Length, remaining);
+                await stream.WriteAsync(chunk.AsMemory(0, toWrite), cancellationToken);
+                remaining -= toWrite;
+            }
+            await stream.FlushAsync(cancellationToken);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = _totalBytes;
+            return true;
         }
     }
 

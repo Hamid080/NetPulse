@@ -201,7 +201,12 @@ public static class SessionRecorder
 
     private static void SaveLogsLocked(List<SessionLog> logs)
     {
-        try { File.WriteAllText(LogsPath, JsonSerializer.Serialize(logs, JsonOpts)); }
+        try
+        {
+            string tmp = LogsPath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(logs, JsonOpts));
+            File.Move(tmp, LogsPath, overwrite: true);
+        }
         catch { }
     }
 

@@ -38,16 +38,25 @@ public static class UpdateChecker
             string exeUrl = htmlUrl;
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
+                bool isLiteBuild = IsLiteEdition();
+                string? standaloneUrl = null;
+                string? liteUrl = null;
+                string? anyExeUrl = null;
                 foreach (var a in assets.EnumerateArray())
                 {
                     string name = a.TryGetProperty("name", out var pn) ? (pn.GetString() ?? "") : "";
                     string dl = a.TryGetProperty("browser_download_url", out var pd) ? (pd.GetString() ?? "") : "";
-                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(dl))
-                    {
-                        exeUrl = dl;
-                        break;
-                    }
+                    if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(dl))
+                        continue;
+                    anyExeUrl ??= dl;
+                    if (name.Contains("Standalone", StringComparison.OrdinalIgnoreCase))
+                        standaloneUrl = dl;
+                    else if (name.Contains("Lite", StringComparison.OrdinalIgnoreCase))
+                        liteUrl = dl;
                 }
+                exeUrl = (isLiteBuild ? (liteUrl ?? standaloneUrl) : (standaloneUrl ?? liteUrl))
+                    ?? anyExeUrl
+                    ?? htmlUrl;
             }
 
             bool newer = !string.IsNullOrEmpty(tag) && IsNewerVersion(tag, currentVersion);
@@ -57,6 +66,21 @@ public static class UpdateChecker
         {
             return new UpdateInfo(false, false, "", ReleasesPage, ReleasesPage, "", e.Message);
         }
+    }
+
+    private static bool IsLiteEdition()
+    {
+        try
+        {
+            string? exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+            {
+                // Standalone single-file build embeds .NET 8 runtime (>50 MB); Lite build is ~300 KB
+                return new FileInfo(exe).Length < 5L * 1024L * 1024L;
+            }
+        }
+        catch { }
+        return false;
     }
 
     public static bool IsNewerVersion(string remote, string local)

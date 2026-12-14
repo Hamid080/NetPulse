@@ -86,6 +86,8 @@ public final class NetMonitorService extends Service {
     private String lastNotifSig = "";
     private String pendingNotifSig = "";
     private long lastNotifyMs = 0L;
+    private long lastNotifiedRxBps = -1L;
+    private long lastNotifiedTxBps = -1L;
 
     private long lastRxBytes = -1;
     private long lastTxBytes = -1;
@@ -218,8 +220,13 @@ public final class NetMonitorService extends Service {
             if (paused) {
                 cancelProbeSchedule();
                 stopSpeedLoop();
+                currentRxBps = 0L;
+                currentTxBps = 0L;
+                lastRxBytes = -1;
+                lastTxBytes = -1;
                 prober.resetWindow();
                 LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
+                LiveState.updateSpeedOnly(0L, 0L, cachedTransport);
                 LiveState.setStatus(true, true);
                 NetPulseTileService.requestRefresh(this);
                 updateNotification(LiveState.getLatest(), true);
@@ -319,7 +326,11 @@ public final class NetMonitorService extends Service {
             IntentFilter f = new IntentFilter();
             f.addAction(Intent.ACTION_SCREEN_OFF);
             f.addAction(Intent.ACTION_SCREEN_ON);
-            registerReceiver(screenReceiver, f);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(screenReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenReceiver, f);
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -336,7 +347,7 @@ public final class NetMonitorService extends Service {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
             if (cm == null) return;
             Network active = cm.getActiveNetwork();
-            lastNetSignature = buildNetSignature(active);
+            lastNetSignature = buildNetSignature(active) + "|" + hasActiveInternetNetwork();
             netCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
@@ -611,7 +622,7 @@ public final class NetMonitorService extends Service {
         if (speedTask != null && !speedTask.isCancelled()) return;
         lastRxBytes = TrafficStats.getTotalRxBytes();
         lastTxBytes = TrafficStats.getTotalTxBytes();
-        lastTrafficMs = System.currentTimeMillis();
+        lastTrafficMs = SystemClock.elapsedRealtime();
         speedSamples = 0;
         speedIdx = 0;
 
@@ -622,7 +633,7 @@ public final class NetMonitorService extends Service {
                     return;
                 }
 
-                long now = System.currentTimeMillis();
+                long now = SystemClock.elapsedRealtime();
                 long rx = TrafficStats.getTotalRxBytes();
                 long tx = TrafficStats.getTotalTxBytes();
                 long dt = Math.max(200L, now - lastTrafficMs);
@@ -650,15 +661,13 @@ public final class NetMonitorService extends Service {
                     rxSum += rxWindow[pos];
                     txSum += txWindow[pos];
                 }
-                long prevRx = currentRxBps;
-                long prevTx = currentTxBps;
                 currentRxBps = wantN > 0 ? (rxSum / wantN) : 0;
                 currentTxBps = wantN > 0 ? (txSum / wantN) : 0;
 
                 if (LiveState.hasUiListeners()) {
                     LiveState.updateSpeedOnly(currentRxBps, currentTxBps, cachedTransport);
                 }
-                if (Prefs.isSpeedEnabled(this) && (currentRxBps != prevRx || currentTxBps != prevTx || speedSamples <= 1)) {
+                if (Prefs.isSpeedEnabled(this) && (currentRxBps != lastNotifiedRxBps || currentTxBps != lastNotifiedTxBps || speedSamples <= 1)) {
                     updateNotification(LiveState.getLatest(), false);
                 }
             } catch (Throwable ignored) {}
@@ -834,6 +843,8 @@ public final class NetMonitorService extends Service {
             Notification n = buildNotification(res);
             if (n == null) return;
             if (!force && pendingNotifSig.equals(lastNotifSig)) {
+                lastNotifiedRxBps = currentRxBps;
+                lastNotifiedTxBps = currentTxBps;
                 return;
             }
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -841,6 +852,8 @@ public final class NetMonitorService extends Service {
                 nm.notify(NOTIF_ID, n);
                 lastNotifSig = pendingNotifSig;
                 lastNotifyMs = now;
+                lastNotifiedRxBps = currentRxBps;
+                lastNotifiedTxBps = currentTxBps;
             }
         } catch (Throwable ignored) {}
     }
@@ -888,7 +901,7 @@ public final class NetMonitorService extends Service {
         int accentColor = 0xFF38BDF8;
 
         if (paused) {
-            titleStr = "⏸ --%" + speedSuffix;
+            titleStr = "⏸ --%";
             line2Str = "Paused";
         } else if (noNetworkStandby) {
             titleStr = "⚪ No Internet";

@@ -426,9 +426,21 @@ public final class SessionRecorder {
                 o.put("rows", rArr);
                 arr.put(o);
             }
-            File f = new File(ctx.getApplicationContext().getFilesDir(), LOGS_FILE);
-            try (FileOutputStream fos = new FileOutputStream(f)) {
-                fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+            File dir = ctx.getApplicationContext().getFilesDir();
+            File f = new File(dir, LOGS_FILE);
+            File tmp = new File(dir, LOGS_FILE + ".tmp");
+            byte[] data = arr.toString().getBytes(StandardCharsets.UTF_8);
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(data);
+                fos.flush();
+                try { fos.getFD().sync(); } catch (Throwable ignored) {}
+            }
+            if (!tmp.renameTo(f)) {
+                try (FileOutputStream fos = new FileOutputStream(f)) {
+                    fos.write(data);
+                    fos.flush();
+                }
+                tmp.delete();
             }
         } catch (Throwable ignored) {}
     }

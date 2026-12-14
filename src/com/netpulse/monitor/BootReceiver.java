@@ -12,7 +12,9 @@ public final class BootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
                 || "android.intent.action.QUICKBOOT_POWERON".equals(action)) {
             if (Prefs.isAutoStart(context) && Prefs.wasRunning(context)) {
-                NetMonitorService.startService(context);
+                try {
+                    NetMonitorService.startService(context);
+                } catch (Throwable ignored) {}
             }
         }
     }

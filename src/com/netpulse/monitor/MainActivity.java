@@ -3,6 +3,8 @@ package com.netpulse.monitor;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -938,7 +940,6 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         if (!manual && (now - Prefs.getLastUpdateCheckMs(this)) < sixHoursMs) {
             return;
         }
-        Prefs.setLastUpdateCheckMs(this, now);
         if (manual) {
             Toast.makeText(this, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show();
         }
@@ -947,6 +948,9 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             UpdateChecker.UpdateInfo info = UpdateChecker.checkLatest(curVer);
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
+                if (info.ok) {
+                    Prefs.setLastUpdateCheckMs(this, System.currentTimeMillis());
+                }
                 if (info.ok && info.hasUpdate) {
                     showUpdateDialog(info, curVer);
                 } else if (manual) {
@@ -1276,6 +1280,33 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         return item;
     }
 
+    private void copyMarkdownToClipboard(SessionRecorder.SessionLog log) {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("NetPulse Session Log", SessionRecorder.buildMarkdown(log)));
+                Toast.makeText(this, "Session report copied to clipboard", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Copy failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void shareMarkdownReport(SessionRecorder.SessionLog log) {
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            String subject = !log.label.isEmpty()
+                    ? ("NetPulse Log — " + log.label)
+                    : ("NetPulse Log — " + SessionRecorder.formatLocalDateTime(log.startTimeMs));
+            send.putExtra(Intent.EXTRA_SUBJECT, subject);
+            send.putExtra(Intent.EXTRA_TEXT, SessionRecorder.buildMarkdown(log));
+            startActivity(Intent.createChooser(send, "Share Session Report"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Share failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void exportLogToDownloads(SessionRecorder.SessionLog log) {
         diagExec.execute(() -> {
             try {
@@ -1349,6 +1380,38 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 .setView(box)
                 .setCancelable(true)
                 .create();
+
+        LinearLayout shareRow = new LinearLayout(this);
+        shareRow.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(shareRow, lpMatchWrap(0, 0, 0, dp(8)));
+
+        Button btnCopy = makePillButton("Copy .md", 0xFF1E293B, 0xFF38BDF8);
+        btnCopy.setOnClickListener(v -> {
+            String newLabel = etLabel.getText().toString().trim();
+            SessionRecorder.SessionLog toCopy = log;
+            if (!newLabel.equals(log.label)) {
+                SessionRecorder.SessionLog updated = SessionRecorder.updateLogLabel(this, log.id, newLabel);
+                if (updated != null) toCopy = updated;
+                rebuildSavedLogs();
+            }
+            copyMarkdownToClipboard(toCopy);
+        });
+        shareRow.addView(btnCopy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        shareRow.addView(new View(this), new LinearLayout.LayoutParams(dp(10), 1));
+
+        Button btnShare = makePillButton("Share", 0xFF1E293B, 0xFF4ADE80);
+        btnShare.setOnClickListener(v -> {
+            String newLabel = etLabel.getText().toString().trim();
+            SessionRecorder.SessionLog toShare = log;
+            if (!newLabel.equals(log.label)) {
+                SessionRecorder.SessionLog updated = SessionRecorder.updateLogLabel(this, log.id, newLabel);
+                if (updated != null) toShare = updated;
+                rebuildSavedLogs();
+            }
+            shareMarkdownReport(toShare);
+        });
+        shareRow.addView(btnShare, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1433,6 +1496,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         dialog.show();
 
         final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(targets.length);
+        dialog.setOnDismissListener(d -> pool.shutdownNow());
         for (int i = 0; i < targets.length; i++) {
             final int idx = i;
             final String label = targets[i][0];
@@ -1440,6 +1504,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             pool.execute(() -> {
                 NetworkProber.TargetCheckResult r = NetworkProber.quickProbeTarget(label, host);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
                     if (r.ok) {
                         rowViews[idx].setText(String.format(Locale.US, "%-11s TCP %4dms  RD %4dms", r.label, r.tcpMs, r.realMs));
                         rowViews[idx].setTextColor(r.realMs <= 450 ? 0xFF4ADE80 : (r.realMs <= 900 ? 0xFFFACC15 : 0xFFFB923C));
@@ -1646,6 +1711,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
             if (paused) {
                 sparklineView.setSamples(history);
+                tvLiveSpeed.setText("↓ 0\n↑ 0");
                 tvTransport.setText(NetworkProber.detectTransport(this) + " • PAUSED");
                 tvScore.setText("⏸");
                 tvScore.setTextColor(0xFF94A3B8);
@@ -1702,7 +1768,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 tvGrade.setText("CALCULATING " + Math.max(1, calcSec));
                 tvGrade.setTextColor(0xFF38BDF8);
                 tvNetStatus.setVisibility(View.VISIBLE);
-                tvNetStatus.setText("Collecting 10 probes (2/sec)…");
+                tvNetStatus.setText("Collecting 6 probes (2/sec)…");
                 tvNetStatus.setTextColor(0xFF94A3B8);
                 tvTcpVal.setText("-- ms");
                 tvTcpVal.setTextColor(0xFF64748B);

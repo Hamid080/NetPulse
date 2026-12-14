@@ -94,7 +94,7 @@ public sealed class TrayIconRenderer : IDisposable
             using var subFont = new Font("Segoe UI", 8f, FontStyle.Bold, GraphicsUnit.Pixel);
             using var whiteBrush = new SolidBrush(Color.White);
             using var accentBrush = new SolidBrush(accent);
-            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
+            using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Near };
 
             g.DrawString(top, topFont, whiteBrush, new RectangleF(0, 3, 32, 16), sf);
             g.DrawString(sub, subFont, accentBrush, new RectangleF(0, 19, 32, 12), sf);

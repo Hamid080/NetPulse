@@ -60,7 +60,7 @@ public sealed class MonitorEngine : IDisposable
         _prefs = prefs;
         var net = NetworkProber.DetectNetworkState();
         _cachedTransport = net.Transport;
-        _lastNetSignature = net.Signature;
+        _lastNetSignature = net.Signature + "|" + net.Online;
 
         NetworkChange.NetworkAvailabilityChanged += OnNetworkChangedEvent;
         NetworkChange.NetworkAddressChanged += OnNetworkChangedEvent;
@@ -179,7 +179,7 @@ public sealed class MonitorEngine : IDisposable
         {
             var net = NetworkProber.DetectNetworkState();
             _cachedTransport = net.Transport;
-            _lastNetSignature = net.Signature;
+            _lastNetSignature = net.Signature + "|" + net.Online;
             if (!net.Online)
             {
                 EnterNoNetworkStandby();
