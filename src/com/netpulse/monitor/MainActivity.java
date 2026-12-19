@@ -36,7 +36,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class MainActivity extends Activity implements LiveState.Listener {
 
@@ -118,6 +121,25 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private LinearLayout sessionCard;
     private TextView tvRecStatus;
     private Button btnRecordToggle;
+
+    // Top-level tabs (Monitor | Diagnostics) & Diagnostics Suite state
+    private Button btnTabMonitor;
+    private Button btnTabDiagnostics;
+    private LinearLayout monitorTabContainer;
+    private LinearLayout diagnosticsTabContainer;
+    private boolean showingDiagnosticsTab = false;
+    private boolean diagRedactIp = true;
+    private final AtomicBoolean diagRunning = new AtomicBoolean(false);
+    private final AtomicBoolean diagCancel = new AtomicBoolean(false);
+    private Button btnDiagRunAll;
+    private Button btnDiagStop;
+    private Button btnDiagRedact;
+    private Button btnDiagExportHtml;
+    private TextView tvDiagSuiteStatus;
+    private final Map<String, TextView> diagBadges = new LinkedHashMap<>();
+    private final Map<String, TextView> diagHeadlines = new LinkedHashMap<>();
+    private final Map<String, TextView> diagDetails = new LinkedHashMap<>();
+    private final Map<String, DiagnosticEngine.ModuleResult> diagLastResults = new LinkedHashMap<>();
     private LinearLayout savedLogsContainer;
     private final Handler recHandler = new Handler(Looper.getMainLooper());
     private final Runnable recTicker = new Runnable() {
@@ -265,6 +287,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     @Override
     protected void onDestroy() {
+        diagCancel.set(true);
         diagExec.shutdownNow();
         super.onDestroy();
     }
@@ -351,12 +374,31 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         });
         topBar.addView(btnExit);
 
+        // 1a. MAIN NAVIGATION TABS (Monitor | Diagnostics)
+        LinearLayout navTabBar = new LinearLayout(this);
+        navTabBar.setOrientation(LinearLayout.HORIZONTAL);
+        navTabBar.setPadding(dp(3), dp(3), dp(3), dp(3));
+        navTabBar.setBackground(makeRoundedBg(0xFF131B2E, 0xFF243249, dp(12)));
+        root.addView(navTabBar, lpMatchWrap(0, 0, 0, dp(10)));
+
+        btnTabMonitor = makeChoiceButton("Monitor");
+        btnTabMonitor.setOnClickListener(v -> switchMainTab(false));
+        btnTabDiagnostics = makeChoiceButton("Diagnostics");
+        btnTabDiagnostics.setOnClickListener(v -> switchMainTab(true));
+        navTabBar.addView(btnTabMonitor, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        navTabBar.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
+        navTabBar.addView(btnTabDiagnostics, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        monitorTabContainer = new LinearLayout(this);
+        monitorTabContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(monitorTabContainer, lpMatchWrap(0, 0, 0, 0));
+
         // 1b. MODE SWITCH BAR (Normal / Advanced)
         LinearLayout modeBar = new LinearLayout(this);
         modeBar.setOrientation(LinearLayout.HORIZONTAL);
         modeBar.setPadding(dp(3), dp(3), dp(3), dp(3));
         modeBar.setBackground(makeRoundedBg(0xFF131B2E, 0xFF1E293B, dp(12)));
-        root.addView(modeBar, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(modeBar, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnAppNormal = makeChoiceButton("Normal");
         btnAppNormal.setOnClickListener(v -> setAppMode(Prefs.APP_MODE_NORMAL));
@@ -369,7 +411,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         // 2. HERO QUALITY CARD
         LinearLayout hero = makeCard();
-        root.addView(hero, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(hero, lpMatchWrap(0, 0, 0, dp(12)));
 
         LinearLayout heroTop = new LinearLayout(this);
         heroTop.setOrientation(LinearLayout.HORIZONTAL);
@@ -429,7 +471,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         // 3. LIVE GRAPH CARD
         LinearLayout graphCard = makeCard();
-        root.addView(graphCard, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(graphCard, lpMatchWrap(0, 0, 0, dp(12)));
 
         LinearLayout legendRow = new LinearLayout(this);
         legendRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -447,7 +489,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         // 4. SPEED BURST & IP TOOLS CARD (collapsible in Normal Mode)
         LinearLayout toolsCard = makeCard();
-        root.addView(toolsCard, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(toolsCard, lpMatchWrap(0, 0, 0, dp(12)));
 
         tvToolsHeader = makeText("Speed Burst & Exit IP", 13, 0xFFE2E8F0, true);
         tvToolsHeader.setPadding(0, dp(2), 0, dp(2));
@@ -511,7 +553,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         // 5a. NORMAL MODE SIMPLE SETTINGS CARD
         normalSettingsCard = makeCard();
-        root.addView(normalSettingsCard, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(normalSettingsCard, lpMatchWrap(0, 0, 0, dp(12)));
 
         normalSettingsCard.addView(makeText("Quick Settings", 14, 0xFF38BDF8, true),
                 lpMatchWrap(0, 0, 0, dp(10)));
@@ -560,7 +602,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         // 5b. SESSION RECORDER & SAVED LOGS CARD (Advanced Mode — above Target IP/Domain)
         sessionCard = makeCard();
-        root.addView(sessionCard, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(sessionCard, lpMatchWrap(0, 0, 0, dp(12)));
 
         LinearLayout recHead = new LinearLayout(this);
         recHead.setOrientation(LinearLayout.HORIZONTAL);
@@ -584,7 +626,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         LinearLayout proGroup = new LinearLayout(this);
         proGroup.setOrientation(LinearLayout.VERTICAL);
         proSettingsCard = proGroup;
-        root.addView(proGroup, lpMatchWrap(0, 0, 0, 0));
+        monitorTabContainer.addView(proGroup, lpMatchWrap(0, 0, 0, 0));
 
         // --- CARD 1: PROBING & TARGET (collapsible, collapsed by default) ---
         LinearLayout probeCard = makeCollapsibleCard(proGroup, "Probing & Target", 0xFF38BDF8, false);
@@ -861,7 +903,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         // 6. BACKGROUND & AUTOSTART CARD (at the end)
         LinearLayout bgCard = makeCard();
-        root.addView(bgCard, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(bgCard, lpMatchWrap(0, 0, 0, dp(12)));
 
         bgCard.addView(makeText("Background & Autostart (MIUI / Android)", 13, 0xFFE2E8F0, true),
                 lpMatchWrap(0, 0, 0, dp(8)));
@@ -881,6 +923,13 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         cbBoot.setChecked(Prefs.isAutoStart(this));
         cbBoot.setOnCheckedChangeListener((buttonView, isChecked) -> Prefs.setAutoStart(this, isChecked));
         bgCard.addView(cbBoot);
+
+        diagnosticsTabContainer = new LinearLayout(this);
+        diagnosticsTabContainer.setOrientation(LinearLayout.VERTICAL);
+        diagnosticsTabContainer.setVisibility(View.GONE);
+        root.addView(diagnosticsTabContainer, lpMatchWrap(0, 0, 0, 0));
+        buildDiagnosticsTabUi(diagnosticsTabContainer);
+        switchMainTab(false);
 
         // 7. FOOTER (Version + GitHub Repo link)
         LinearLayout footer = new LinearLayout(this);
@@ -944,6 +993,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             Toast.makeText(this, "Checking GitHub for updates…", Toast.LENGTH_SHORT).show();
         }
         final String curVer = getInstalledVersion();
+        if (diagExec.isShutdown()) return;
         diagExec.execute(() -> {
             UpdateChecker.UpdateInfo info = UpdateChecker.checkLatest(curVer);
             runOnUiThread(() -> {
@@ -1308,6 +1358,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     }
 
     private void exportLogToDownloads(SessionRecorder.SessionLog log) {
+        if (diagExec.isShutdown()) return;
         diagExec.execute(() -> {
             try {
                 String savedPath = SessionRecorder.exportMarkdownToDownloads(this, log);
@@ -1617,6 +1668,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private void runIpCheck() {
         setDiagButtonsEnabled(false);
         tvDiagOutput.setText("Checking public exit IP & Mullvad status…");
+        if (diagExec.isShutdown()) return;
         diagExec.execute(() -> {
             String out = NetworkProber.checkPublicIpAndVpn();
             runOnUiThread(() -> {
@@ -1630,6 +1682,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         int mb = Prefs.getBurstMb(this);
         setDiagButtonsEnabled(false);
         tvDiagOutput.setText("Running " + mb + " MB international download burst…");
+        if (diagExec.isShutdown()) return;
         diagExec.execute(() -> {
             String out = NetworkProber.runQuickDownloadTest(mb);
             runOnUiThread(() -> {
@@ -1643,6 +1696,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         int mb = Prefs.getBurstMb(this);
         setDiagButtonsEnabled(false);
         tvDiagOutput.setText("Running " + mb + " MB international upload burst…");
+        if (diagExec.isShutdown()) return;
         diagExec.execute(() -> {
             String out = NetworkProber.runQuickUploadTest(mb);
             runOnUiThread(() -> {
@@ -1975,5 +2029,297 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // -------------------------------------------------------------------------
+    // DIAGNOSTICS TAB UI & RUNNERS
+    // -------------------------------------------------------------------------
+
+    private void switchMainTab(boolean showDiagnostics) {
+        showingDiagnosticsTab = showDiagnostics;
+        if (monitorTabContainer != null) {
+            monitorTabContainer.setVisibility(showDiagnostics ? View.GONE : View.VISIBLE);
+        }
+        if (diagnosticsTabContainer != null) {
+            diagnosticsTabContainer.setVisibility(showDiagnostics ? View.VISIBLE : View.GONE);
+        }
+        if (btnTabMonitor != null && btnTabDiagnostics != null) {
+            styleChoice(btnTabMonitor, !showDiagnostics);
+            styleChoice(btnTabDiagnostics, showDiagnostics);
+        }
+    }
+
+    private void buildDiagnosticsTabUi(LinearLayout parent) {
+        // Control Header Card
+        LinearLayout ctrlCard = makeCard();
+        parent.addView(ctrlCard, lpMatchWrap(0, 0, 0, dp(10)));
+
+        LinearLayout hdrRow = new LinearLayout(this);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        ctrlCard.addView(hdrRow, lpMatchWrap(0, 0, 0, dp(4)));
+
+        hdrRow.addView(makeText("Network Diagnostics Suite", 15.5f, 0xFFF8FAFC, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnHelpAll = makePillButton("? Guide", 0xFF1E293B, 0xFF38BDF8);
+        btnHelpAll.setPadding(dp(10), dp(5), dp(10), dp(5));
+        btnHelpAll.setOnClickListener(v -> DiagnosticHelpDialog.show(this, null));
+        hdrRow.addView(btnHelpAll);
+
+        ctrlCard.addView(makeText("On-demand Iran & censorship checkup. Tap ? on any card for full EN / فارسی guide.", 11.5f, 0xFF94A3B8, false),
+                lpMatchWrap(0, 0, 0, dp(10)));
+
+        LinearLayout actionRow1 = new LinearLayout(this);
+        actionRow1.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlCard.addView(actionRow1, lpMatchWrap(0, 0, 0, dp(6)));
+
+        btnDiagRunAll = makePillButton("▶ Run Full Checkup", 0xFF0284C7, 0xFFFFFFFF);
+        btnDiagRunAll.setOnClickListener(v -> runAllDiagnostics());
+        actionRow1.addView(btnDiagRunAll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
+        actionRow1.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+
+        btnDiagStop = makePillButton("■ Stop", 0xFF7F1D1D, 0xFFFCA5A5);
+        btnDiagStop.setEnabled(false);
+        btnDiagStop.setAlpha(0.45f);
+        btnDiagStop.setOnClickListener(v -> {
+            diagCancel.set(true);
+            if (tvDiagSuiteStatus != null) tvDiagSuiteStatus.setText("Stopping current test…");
+        });
+        actionRow1.addView(btnDiagStop, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout actionRow2 = new LinearLayout(this);
+        actionRow2.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlCard.addView(actionRow2, lpMatchWrap(0, 0, 0, dp(8)));
+
+        btnDiagRedact = makePillButton("Redact IP: ON", 0xFF1E293B, 0xFF4ADE80);
+        btnDiagRedact.setOnClickListener(v -> {
+            diagRedactIp = !diagRedactIp;
+            btnDiagRedact.setText(diagRedactIp ? "Redact IP: ON" : "Redact IP: OFF");
+            btnDiagRedact.setTextColor(diagRedactIp ? 0xFF4ADE80 : 0xFFFACC15);
+        });
+        actionRow2.addView(btnDiagRedact, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actionRow2.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+
+        btnDiagExportHtml = makePillButton("Export HTML", 0xFF1E293B, 0xFF38BDF8);
+        btnDiagExportHtml.setOnClickListener(v -> exportDiagnosticsHtml());
+        actionRow2.addView(btnDiagExportHtml, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        tvDiagSuiteStatus = makeText("Ready — zero background battery impact until you run a test.", 11.5f, 0xFF94A3B8, false);
+        ctrlCard.addView(tvDiagSuiteStatus);
+
+        // 5 Diagnostic Module Cards
+        addDiagModuleCard(parent, "attribution", "1. 3-Way Fault Attribution",
+                "Separates Wi-Fi/Router vs Domestic IR vs International issues.");
+        addDiagModuleCard(parent, "dns", "2. DNS & Encrypted DNS Lab",
+                "Checks DNS poisoning, SafeSearch hijack & open DoH / DoT servers.");
+        addDiagModuleCard(parent, "dpi", "3. DPI & Mid-Stream Stall (512 KB)",
+                "Detects TLS/SNI resets and downloads freezing mid-way (GitHub/Fastly).");
+        addDiagModuleCard(parent, "vpn", "4. VPN & UDP/QUIC Readiness",
+                "Checks UDP/QUIC 443, DoQ 853, sequential TCP ports & Exit IP.");
+        addDiagModuleCard(parent, "speed", "5. Smart Speedtest (1 vs 4 Stream)",
+                "Compares 1-stream vs 4-stream download to detect per-connection throttling.");
+    }
+
+    private void addDiagModuleCard(LinearLayout parent, String key, String title, String subtitle) {
+        LinearLayout card = makeCard();
+        parent.addView(card, lpMatchWrap(0, 0, 0, dp(10)));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(top, lpMatchWrap(0, 0, 0, dp(4)));
+
+        top.addView(makeText(title, 14, 0xFFF8FAFC, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView badge = makeText("IDLE", 10, 0xFF94A3B8, true);
+        badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        badge.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(8)));
+        top.addView(badge, lpWrapWrap(0, 0, dp(5), 0));
+        diagBadges.put(key, badge);
+
+        Button btnHelp = makePillButton("?", 0xFF1E293B, 0xFF38BDF8);
+        btnHelp.setPadding(dp(9), dp(4), dp(9), dp(4));
+        btnHelp.setOnClickListener(v -> DiagnosticHelpDialog.show(this, key));
+        top.addView(btnHelp, lpWrapWrap(0, 0, dp(5), 0));
+
+        Button btnRun = makePillButton("Run", 0xFF0F172A, 0xFF38BDF8);
+        btnRun.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnRun.setOnClickListener(v -> runSingleDiagnostic(key));
+        top.addView(btnRun);
+
+        card.addView(makeText(subtitle, 11.5f, 0xFF94A3B8, false), lpMatchWrap(0, 0, 0, dp(6)));
+
+        TextView tvHl = makeText("Not run yet.", 12.2f, 0xFFCBD5E1, true);
+        card.addView(tvHl, lpMatchWrap(0, 0, 0, dp(6)));
+        diagHeadlines.put(key, tvHl);
+
+        TextView tvDet = makeText("", 11, 0xFFE2E8F0, false);
+        tvDet.setTypeface(Typeface.MONOSPACE);
+        tvDet.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tvDet.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
+        tvDet.setVisibility(View.GONE);
+        card.addView(tvDet, lpMatchWrap(0, 0, 0, 0));
+        diagDetails.put(key, tvDet);
+    }
+
+    private void setDiagBusy(boolean busy, String statusMsg) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (btnDiagRunAll != null) {
+                btnDiagRunAll.setEnabled(!busy);
+                btnDiagRunAll.setAlpha(busy ? 0.55f : 1f);
+            }
+            if (btnDiagStop != null) {
+                btnDiagStop.setEnabled(busy);
+                btnDiagStop.setAlpha(busy ? 1f : 0.45f);
+            }
+            if (tvDiagSuiteStatus != null && statusMsg != null) {
+                tvDiagSuiteStatus.setText(statusMsg);
+            }
+        });
+    }
+
+    private void setModuleRunning(String key) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            TextView b = diagBadges.get(key);
+            if (b != null) {
+                b.setText("RUNNING");
+                b.setTextColor(0xFF38BDF8);
+                b.setBackground(makeRoundedBg(0xFF0C4A6E, 0xFF38BDF8, dp(8)));
+            }
+            TextView hl = diagHeadlines.get(key);
+            if (hl != null) {
+                hl.setText("Running probe…");
+                hl.setTextColor(0xFF38BDF8);
+            }
+        });
+    }
+
+    private void applyModuleResult(DiagnosticEngine.ModuleResult r) {
+        synchronized (diagLastResults) {
+            diagLastResults.put(r.key, r);
+        }
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            TextView b = diagBadges.get(r.key);
+            int fg = 0xFF38BDF8;
+            int bg = 0xFF1E293B;
+            if ("OK".equals(r.status)) { fg = 0xFF4ADE80; bg = 0xFF14532D; }
+            else if ("WARN".equals(r.status)) { fg = 0xFFFACC15; bg = 0xFF713F12; }
+            else if ("FAIL".equals(r.status)) { fg = 0xFFF87171; bg = 0xFF7F1D1D; }
+            if (b != null) {
+                b.setText(r.status);
+                b.setTextColor(fg);
+                b.setBackground(makeRoundedBg(bg, fg, dp(8)));
+            }
+            TextView hl = diagHeadlines.get(r.key);
+            if (hl != null) {
+                hl.setText(r.headline + " (" + r.elapsedMs + " ms)");
+                hl.setTextColor(fg);
+            }
+            TextView det = diagDetails.get(r.key);
+            if (det != null) {
+                det.setText(r.details);
+                det.setVisibility(r.details.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+        });
+    }
+
+    private DiagnosticEngine.ModuleResult executeDiagKey(String key) {
+        switch (key) {
+            case "attribution":
+                return DiagnosticEngine.runFaultAttribution(getApplicationContext(), diagRedactIp, diagCancel);
+            case "dns":
+                return DiagnosticEngine.runDnsLab(diagRedactIp, diagCancel);
+            case "dpi":
+                return DiagnosticEngine.runDpiAndStallCheck(diagCancel);
+            case "vpn":
+                return DiagnosticEngine.runVpnReadiness(diagRedactIp, diagCancel);
+            case "speed":
+            default:
+                return DiagnosticEngine.runSmartSpeedTest(diagCancel);
+        }
+    }
+
+    private void runSingleDiagnostic(String key) {
+        if (diagExec.isShutdown()) return;
+        if (!diagRunning.compareAndSet(false, true)) {
+            Toast.makeText(this, "A diagnostic test is already running.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        diagCancel.set(false);
+        setDiagBusy(true, "Running " + key + " diagnostic…");
+        setModuleRunning(key);
+        diagExec.execute(() -> {
+            try {
+                DiagnosticEngine.ModuleResult r = executeDiagKey(key);
+                applyModuleResult(r);
+            } finally {
+                diagRunning.set(false);
+                setDiagBusy(false, diagCancel.get() ? "Stopped by user." : "Completed " + key + " check.");
+            }
+        });
+    }
+
+    private void runAllDiagnostics() {
+        if (diagExec.isShutdown()) return;
+        if (!diagRunning.compareAndSet(false, true)) {
+            Toast.makeText(this, "A diagnostic checkup is already running.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        diagCancel.set(false);
+        final String[] keys = new String[]{"attribution", "dns", "dpi", "vpn", "speed"};
+        setDiagBusy(true, "Running full 5-module checkup…");
+        diagExec.execute(() -> {
+            try {
+                for (int i = 0; i < keys.length; i++) {
+                    if (diagCancel.get()) break;
+                    String k = keys[i];
+                    setDiagBusy(true, "Running step " + (i + 1) + "/5 (" + k + ")…");
+                    setModuleRunning(k);
+                    DiagnosticEngine.ModuleResult r = executeDiagKey(k);
+                    applyModuleResult(r);
+                }
+            } finally {
+                diagRunning.set(false);
+                setDiagBusy(false, diagCancel.get()
+                        ? "Full checkup stopped by user."
+                        : "Full checkup complete — tap Export HTML to save report.");
+            }
+        });
+    }
+
+    private void exportDiagnosticsHtml() {
+        List<DiagnosticEngine.ModuleResult> list;
+        synchronized (diagLastResults) {
+            list = new ArrayList<>(diagLastResults.values());
+        }
+        if (list.isEmpty()) {
+            Toast.makeText(this, "Run at least one diagnostic test first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (diagExec.isShutdown()) return;
+        final String transport = NetworkProber.detectTransport(getApplicationContext());
+        final DiagnosticEngine.FullReport report = new DiagnosticEngine.FullReport(
+                System.currentTimeMillis(), transport, diagRedactIp, list);
+        diagExec.execute(() -> {
+            try {
+                String saved = DiagnosticEngine.exportHtmlToDownloads(getApplicationContext(), report);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Saved HTML report: " + saved, Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "HTML export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
     }
 }

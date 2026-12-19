@@ -43,6 +43,24 @@ public sealed class MainForm : Form
     private bool _allowRealClose;
     private bool _toolsExpandedInNormal;
 
+    // Top-level tabs (Monitor | Diagnostics) & Diagnostics Suite state
+    private ModernButton _btnTabMonitor = null!;
+    private ModernButton _btnTabDiagnostics = null!;
+    private TableLayoutPanel _monitorTabPanel = null!;
+    private TableLayoutPanel _diagnosticsTabPanel = null!;
+    private bool _diagRedactIp = true;
+    private bool _diagRunning;
+    private CancellationTokenSource? _diagCts;
+    private ModernButton _btnDiagRunAll = null!;
+    private ModernButton _btnDiagStop = null!;
+    private ModernButton _btnDiagRedact = null!;
+    private ModernButton _btnDiagExportHtml = null!;
+    private Label _lblDiagSuiteStatus = null!;
+    private readonly Dictionary<string, Label> _diagBadges = new();
+    private readonly Dictionary<string, Label> _diagHeadlines = new();
+    private readonly Dictionary<string, TextBox> _diagDetails = new();
+    private readonly Dictionary<string, DiagnosticEngine.ModuleResult> _diagLastResults = new();
+
     // Header & Hero
     private Label _lblTransport = null!;
     private ModernButton _btnTopRecBadge = null!;
@@ -103,7 +121,7 @@ public sealed class MainForm : Form
         _engine = new MonitorEngine(_prefs);
         _versionName = Assembly.GetExecutingAssembly().GetName().Version is Version v
             ? $"{v.Major}.{v.Minor}"
-            : "2.6";
+            : "2.8";
 
         Text = $"NetPulse v{_versionName}";
         Size = new Size(580, 840);
@@ -246,6 +264,7 @@ public sealed class MainForm : Form
     {
         _allowRealClose = true;
         try { _showListenerCts.Cancel(); _showListenerCts.Dispose(); } catch { }
+        try { _diagCts?.Cancel(); _diagCts?.Dispose(); } catch { }
         _recTimer.Stop();
         _engine.StopAndSaveOnExit();
         _trayIcon.Visible = false;
@@ -357,6 +376,20 @@ public sealed class MainForm : Form
         AddStackRow(root, topBar);
 
         // ============================================================
+        // 1b. MAIN NAVIGATION TABS (Monitor | Diagnostics)
+        // ============================================================
+        _btnTabMonitor = MakeGridButton("Monitor", BgActive, Color.White);
+        _btnTabMonitor.Click += (_, _) => SwitchMainTab(false);
+        _btnTabDiagnostics = MakeGridButton("Diagnostics", BgTile, FgSecondary);
+        _btnTabDiagnostics.Click += (_, _) => SwitchMainTab(true);
+        var navGrid = MakeButtonGrid(_btnTabMonitor, _btnTabDiagnostics);
+        navGrid.Margin = new Padding(0, 0, 0, 10);
+        AddStackRow(root, navGrid);
+
+        _monitorTabPanel = MakeInnerStack();
+        AddStackRow(root, _monitorTabPanel);
+
+        // ============================================================
         // 2. HERO CARD (Score, Grade, Live Speed, 4 Metric Tiles, Actions)
         // ============================================================
         var (heroCard, heroBody) = MakeCardContainer();
@@ -448,7 +481,7 @@ public sealed class MainForm : Form
         _actionRow.Margin = new Padding(0);
         AddStackRow(heroBody, _actionRow);
 
-        AddStackRow(root, heroCard);
+        AddStackRow(_monitorTabPanel, heroCard);
 
         // ============================================================
         // 3. LIVE LATENCY CHART CARD
@@ -470,7 +503,7 @@ public sealed class MainForm : Form
         };
         AddStackRow(chartBody, chartHdr);
         AddStackRow(chartBody, _chart);
-        AddStackRow(root, chartCard);
+        AddStackRow(_monitorTabPanel, chartCard);
 
         // ============================================================
         // 4. SPEED BURST & EXIT IP CARD
@@ -526,7 +559,7 @@ public sealed class MainForm : Form
         AddStackRow(_toolsBody, diagBox);
 
         AddStackRow(toolsWrap, _toolsBody);
-        AddStackRow(root, toolsCard);
+        AddStackRow(_monitorTabPanel, toolsCard);
 
         // ============================================================
         // 5. SESSION RECORDER & SAVED LOGS (Advanced, above settings)
@@ -548,7 +581,7 @@ public sealed class MainForm : Form
 
         _savedLogsTable = MakeInnerStack();
         AddStackRow(sessBody, _savedLogsTable);
-        AddStackRow(root, _sessionCard);
+        AddStackRow(_monitorTabPanel, _sessionCard);
 
         // ============================================================
         // 6. NORMAL MODE QUICK SETTINGS
@@ -575,7 +608,7 @@ public sealed class MainForm : Form
         btnNormReset.Margin = new Padding(0, 4, 0, 0);
         btnNormReset.Click += (_, _) => ConfirmResetDefaults();
         AddStackRow(normBody, btnNormReset);
-        AddStackRow(root, _normalCard);
+        AddStackRow(_monitorTabPanel, _normalCard);
 
         // ============================================================
         // 7. ADVANCED SETTINGS — 3 COLLAPSIBLE CARDS (ALL COLLAPSED)
@@ -718,7 +751,13 @@ public sealed class MainForm : Form
         AddStackRow(behBody, btnProReset);
         AddStackRow(_proGroup, behCard);
 
-        AddStackRow(root, _proGroup);
+        AddStackRow(_monitorTabPanel, _proGroup);
+
+        _diagnosticsTabPanel = MakeInnerStack();
+        _diagnosticsTabPanel.Visible = false;
+        BuildDiagnosticsTabUi(_diagnosticsTabPanel);
+        AddStackRow(root, _diagnosticsTabPanel);
+        SwitchMainTab(false);
 
         // ============================================================
         // 8. FOOTER
@@ -1504,5 +1543,345 @@ public sealed class MainForm : Form
         b.ForeColor = active ? Color.White : FgSecondary;
         b.BorderColor = active ? AccentCyan : BorderSubtle;
         b.Invalidate();
+    }
+
+    // ============================================================
+    // DIAGNOSTICS TAB UI & RUNNERS
+    // ============================================================
+
+    private void SwitchMainTab(bool showDiagnostics)
+    {
+        if (_monitorTabPanel != null) _monitorTabPanel.Visible = !showDiagnostics;
+        if (_diagnosticsTabPanel != null) _diagnosticsTabPanel.Visible = showDiagnostics;
+        if (_btnTabMonitor != null && _btnTabDiagnostics != null)
+        {
+            StyleChoice(_btnTabMonitor, !showDiagnostics);
+            StyleChoice(_btnTabDiagnostics, showDiagnostics);
+        }
+    }
+
+    private void BuildDiagnosticsTabUi(TableLayoutPanel parent)
+    {
+        var (ctrlCard, ctrlBody) = MakeCardContainer();
+
+        var hdrRow = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        hdrRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        hdrRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        hdrRow.Controls.Add(new Label
+        {
+            Text = "Network Diagnostics Suite",
+            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+            ForeColor = FgPrimary,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left
+        }, 0, 0);
+
+        var btnGuide = MakePillButton("? Guide", BgBtn, BgBtnHover, AccentCyan, 76);
+        btnGuide.Height = 28;
+        btnGuide.Click += (_, _) => { using var f = new DiagnosticHelpForm(null); f.ShowDialog(this); };
+        hdrRow.Controls.Add(btnGuide, 1, 0);
+        AddStackRow(ctrlBody, hdrRow);
+
+        AddStackRow(ctrlBody, new Label
+        {
+            Text = "On-demand Iran & censorship checkup. Click ? on any card for full EN / فارسی guide.",
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = FgSecondary,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 8)
+        });
+
+        _btnDiagRunAll = MakeGridButton("▶ Run Full Checkup", BgActive, Color.White);
+        _btnDiagRunAll.Click += async (_, _) => await RunAllDiagnosticsAsync();
+        _btnDiagStop = MakeGridButton("■ Stop", Color.FromArgb(0x7F, 0x1D, 0x1D), Color.FromArgb(0xFC, 0xA5, 0xA5));
+        _btnDiagStop.Enabled = false;
+        _btnDiagStop.Click += (_, _) => { _diagCts?.Cancel(); _lblDiagSuiteStatus.Text = "Stopping current test…"; };
+        AddStackRow(ctrlBody, MakeButtonGrid(_btnDiagRunAll, _btnDiagStop));
+
+        _btnDiagRedact = MakeGridButton("Redact IP: ON", BgBtn, AccentGreen);
+        _btnDiagRedact.Click += (_, _) =>
+        {
+            _diagRedactIp = !_diagRedactIp;
+            _btnDiagRedact.Text = _diagRedactIp ? "Redact IP: ON" : "Redact IP: OFF";
+            _btnDiagRedact.ForeColor = _diagRedactIp ? AccentGreen : AccentAmber;
+            _btnDiagRedact.Invalidate();
+        };
+        _btnDiagExportHtml = MakeGridButton("Export HTML", BgBtn, AccentCyan);
+        _btnDiagExportHtml.Click += (_, _) => ExportDiagnosticsHtml();
+        AddStackRow(ctrlBody, MakeButtonGrid(_btnDiagRedact, _btnDiagExportHtml));
+
+        _lblDiagSuiteStatus = new Label
+        {
+            Text = "Ready — zero background load until you run a test.",
+            Font = new Font("Segoe UI", 8.5f),
+            ForeColor = FgSecondary,
+            AutoSize = true,
+            Margin = new Padding(0, 2, 0, 0)
+        };
+        AddStackRow(ctrlBody, _lblDiagSuiteStatus);
+        AddStackRow(parent, ctrlCard);
+
+        AddDiagModuleCard(parent, "attribution", "1. 3-Way Fault Attribution",
+            "Separates Wi-Fi/Router vs Domestic IR vs International issues.");
+        AddDiagModuleCard(parent, "dns", "2. DNS & Encrypted DNS Lab",
+            "Checks DNS poisoning, SafeSearch hijack & open DoH / DoT servers.");
+        AddDiagModuleCard(parent, "dpi", "3. DPI & Mid-Stream Stall (512 KB)",
+            "Detects TLS/SNI resets and downloads freezing mid-way (GitHub/Fastly).");
+        AddDiagModuleCard(parent, "vpn", "4. VPN & UDP/QUIC Readiness",
+            "Checks UDP/QUIC 443, DoQ 853, sequential TCP ports & Exit IP.");
+        AddDiagModuleCard(parent, "speed", "5. Smart Speedtest (1 vs 4 Stream)",
+            "Compares 1-stream vs 4-stream download to detect per-connection throttling.");
+    }
+
+    private void AddDiagModuleCard(TableLayoutPanel parent, string key, string title, string subtitle)
+    {
+        var (card, body) = MakeCardContainer();
+
+        var top = new TableLayoutPanel
+        {
+            ColumnCount = 4,
+            RowCount = 1,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        top.Controls.Add(new Label
+        {
+            Text = title,
+            Font = new Font("Segoe UI", 9.8f, FontStyle.Bold),
+            ForeColor = FgPrimary,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left
+        }, 0, 0);
+
+        var badge = new Label
+        {
+            Text = "IDLE",
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+            ForeColor = FgSecondary,
+            BackColor = BgBtn,
+            AutoSize = true,
+            Anchor = AnchorStyles.Right,
+            Padding = new Padding(6, 3, 6, 3),
+            Margin = new Padding(0, 3, 6, 0)
+        };
+        _diagBadges[key] = badge;
+        top.Controls.Add(badge, 1, 0);
+
+        var btnQ = MakePillButton("?", BgBtn, BgBtnHover, AccentCyan, 30);
+        btnQ.Height = 26;
+        btnQ.Margin = new Padding(0, 1, 5, 1);
+        btnQ.Click += (_, _) => { using var f = new DiagnosticHelpForm(key); f.ShowDialog(this); };
+        top.Controls.Add(btnQ, 2, 0);
+
+        var btnRun = MakePillButton("Run", BgTile, BgBtnHover, AccentCyan, 48);
+        btnRun.Height = 26;
+        btnRun.Margin = new Padding(0, 1, 0, 1);
+        btnRun.Click += async (_, _) => await RunSingleDiagnosticAsync(key);
+        top.Controls.Add(btnRun, 3, 0);
+        AddStackRow(body, top);
+
+        AddStackRow(body, new Label
+        {
+            Text = subtitle,
+            Font = new Font("Segoe UI", 8.2f),
+            ForeColor = FgMuted,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 5)
+        });
+
+        var lblHl = new Label
+        {
+            Text = "Not run yet.",
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            ForeColor = FgSecondary,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 5)
+        };
+        _diagHeadlines[key] = lblHl;
+        AddStackRow(body, lblHl);
+
+        var txtDet = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = BgTile,
+            ForeColor = Color.FromArgb(0xE2, 0xE8, 0xF0),
+            Font = new Font("Consolas", 8.5f),
+            Dock = DockStyle.Top,
+            Height = 110,
+            ScrollBars = ScrollBars.Vertical,
+            Visible = false,
+            Margin = new Padding(0)
+        };
+        _diagDetails[key] = txtDet;
+        AddStackRow(body, txtDet);
+
+        AddStackRow(parent, card);
+    }
+
+    private void SetDiagBusy(bool busy, string status)
+    {
+        _diagRunning = busy;
+        _btnDiagRunAll.Enabled = !busy;
+        _btnDiagStop.Enabled = busy;
+        _lblDiagSuiteStatus.Text = status;
+    }
+
+    private void SetModuleRunningUi(string key)
+    {
+        if (_diagBadges.TryGetValue(key, out var b))
+        {
+            b.Text = "RUNNING";
+            b.ForeColor = AccentCyan;
+            b.BackColor = Color.FromArgb(0x0C, 0x4A, 0x6E);
+        }
+        if (_diagHeadlines.TryGetValue(key, out var hl))
+        {
+            hl.Text = "Running probe…";
+            hl.ForeColor = AccentCyan;
+        }
+    }
+
+    private void ApplyModuleResultUi(DiagnosticEngine.ModuleResult r)
+    {
+        _diagLastResults[r.Key] = r;
+        Color fg = r.Status switch
+        {
+            "OK" => AccentGreen,
+            "WARN" => AccentAmber,
+            "FAIL" => AccentRed,
+            _ => AccentCyan
+        };
+        Color bg = r.Status switch
+        {
+            "OK" => Color.FromArgb(0x14, 0x53, 0x2D),
+            "WARN" => Color.FromArgb(0x71, 0x3F, 0x12),
+            "FAIL" => Color.FromArgb(0x7F, 0x1D, 0x1D),
+            _ => BgBtn
+        };
+        if (_diagBadges.TryGetValue(r.Key, out var b))
+        {
+            b.Text = r.Status;
+            b.ForeColor = fg;
+            b.BackColor = bg;
+        }
+        if (_diagHeadlines.TryGetValue(r.Key, out var hl))
+        {
+            hl.Text = $"{r.Headline} ({r.ElapsedMs} ms)";
+            hl.ForeColor = fg;
+        }
+        if (_diagDetails.TryGetValue(r.Key, out var tb))
+        {
+            tb.Text = r.Details.Replace("
+", Environment.NewLine);
+            tb.Visible = !string.IsNullOrEmpty(r.Details);
+        }
+    }
+
+    private Task<DiagnosticEngine.ModuleResult> ExecuteDiagKeyAsync(string key, CancellationToken ct) => key switch
+    {
+        "attribution" => DiagnosticEngine.RunFaultAttributionAsync(_diagRedactIp, ct),
+        "dns" => DiagnosticEngine.RunDnsLabAsync(_diagRedactIp, ct),
+        "dpi" => DiagnosticEngine.RunDpiAndStallCheckAsync(ct),
+        "vpn" => DiagnosticEngine.RunVpnReadinessAsync(_diagRedactIp, ct),
+        _ => DiagnosticEngine.RunSmartSpeedTestAsync(ct)
+    };
+
+    private async Task RunSingleDiagnosticAsync(string key)
+    {
+        if (_diagRunning) return;
+        _diagCts?.Dispose();
+        _diagCts = new CancellationTokenSource();
+        var ct = _diagCts.Token;
+        SetDiagBusy(true, $"Running {key} diagnostic…");
+        SetModuleRunningUi(key);
+        try
+        {
+            var r = await ExecuteDiagKeyAsync(key, ct);
+            SafeUi(() => ApplyModuleResultUi(r));
+        }
+        finally
+        {
+            SafeUi(() => SetDiagBusy(false, ct.IsCancellationRequested ? "Stopped by user." : $"Completed {key} check."));
+        }
+    }
+
+    private async Task RunAllDiagnosticsAsync()
+    {
+        if (_diagRunning) return;
+        _diagCts?.Dispose();
+        _diagCts = new CancellationTokenSource();
+        var ct = _diagCts.Token;
+        string[] keys = ["attribution", "dns", "dpi", "vpn", "speed"];
+        SetDiagBusy(true, "Running full 5-module checkup…");
+        try
+        {
+            for (int i = 0; i < keys.Length; i++)
+            {
+                if (ct.IsCancellationRequested) break;
+                string k = keys[i];
+                SafeUi(() =>
+                {
+                    _lblDiagSuiteStatus.Text = $"Running step {i + 1}/5 ({k})…";
+                    SetModuleRunningUi(k);
+                });
+                var r = await ExecuteDiagKeyAsync(k, ct);
+                SafeUi(() => ApplyModuleResultUi(r));
+            }
+        }
+        finally
+        {
+            SafeUi(() => SetDiagBusy(false, ct.IsCancellationRequested
+                ? "Full checkup stopped by user."
+                : "Full checkup complete — click Export HTML to save report."));
+        }
+    }
+
+    private void ExportDiagnosticsHtml()
+    {
+        if (_diagLastResults.Count == 0)
+        {
+            MessageBox.Show(this, "Run at least one diagnostic test first.", "Export HTML", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        try
+        {
+            var report = new DiagnosticEngine.FullReport(
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                _engine.CachedTransport,
+                _diagRedactIp,
+                _diagLastResults.Values.ToList());
+            string savedPath = DiagnosticEngine.ExportHtmlToDownloads(report);
+            _lblDiagSuiteStatus.Text = $"Saved HTML: {Path.GetFileName(savedPath)}";
+            var open = MessageBox.Show(this, $"Saved HTML report to:
+{savedPath}
+
+Open in browser now?", "HTML Report Saved", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            if (open == DialogResult.Yes)
+            {
+                Process.Start(new ProcessStartInfo(savedPath) { UseShellExecute = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"HTML export failed: {ex.Message}", "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 }

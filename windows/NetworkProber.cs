@@ -382,7 +382,7 @@ public sealed class NetworkProber
                             activeStream = ssl;
                         }
 
-                        string req = $"HEAD {target.Path} HTTP/1.1\r\nHost: {target.Host}\r\nUser-Agent: NetPulse/2.6\r\nConnection: close\r\n\r\n";
+                        string req = $"HEAD {target.Path} HTTP/1.1\r\nHost: {target.Host}\r\nUser-Agent: NetPulse/2.8\r\nConnection: close\r\n\r\n";
                         byte[] reqBytes = Encoding.ASCII.GetBytes(req);
                         await activeStream.WriteAsync(reqBytes, realCts.Token);
                         await activeStream.FlushAsync(realCts.Token);
@@ -644,7 +644,7 @@ public sealed class NetworkProber
                     await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = target.Host }, rCts.Token);
                     active = ssl;
                 }
-                byte[] req = Encoding.ASCII.GetBytes($"HEAD {target.Path} HTTP/1.1\r\nHost: {target.Host}\r\nUser-Agent: NetPulse/2.6\r\nConnection: close\r\n\r\n");
+                byte[] req = Encoding.ASCII.GetBytes($"HEAD {target.Path} HTTP/1.1\r\nHost: {target.Host}\r\nUser-Agent: NetPulse/2.8\r\nConnection: close\r\n\r\n");
                 await active.WriteAsync(req, rCts.Token);
                 await active.FlushAsync(rCts.Token);
                 using var sr = new StreamReader(active, Encoding.ASCII, leaveOpen: true);
@@ -676,7 +676,7 @@ public sealed class NetworkProber
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://am.i.mullvad.net/json");
-            req.Headers.UserAgent.ParseAdd("NetPulse/2.6");
+            req.Headers.UserAgent.ParseAdd("NetPulse/2.8");
             using var resp = await SharedHttp.SendAsync(req, ct);
             if (resp.IsSuccessStatusCode)
             {
@@ -727,7 +727,7 @@ public sealed class NetworkProber
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, u);
-                req.Headers.UserAgent.ParseAdd("NetPulse/2.6");
+                req.Headers.UserAgent.ParseAdd("NetPulse/2.8");
                 using var resp = await BurstHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
                 if (!resp.IsSuccessStatusCode) continue;
                 await using var stream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token);
@@ -772,7 +772,7 @@ public sealed class NetworkProber
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "https://speed.cloudflare.com/__up");
-            req.Headers.UserAgent.ParseAdd("NetPulse/2.6");
+            req.Headers.UserAgent.ParseAdd("NetPulse/2.8");
             req.Content = new ChunkedBurstContent(totalBytes);
             var sw = Stopwatch.StartNew();
             using var resp = await BurstHttp.SendAsync(req, timeoutCts.Token);

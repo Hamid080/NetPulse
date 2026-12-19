@@ -6,6 +6,15 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.8] — 2026-12-19
+
+### Cross-Platform Diagnostics Engine & Linux Support
+- **Android**: Added `DiagnosticEngine.java` and `DiagnosticHelpDialog.java` with integrated diagnostics UI in `MainActivity.java`, plus `NetworkProber` and `SessionRecorder` updates.
+- **Windows**: Added `DiagnosticEngine.cs` and `DiagnosticHelpForm.cs` with integrated diagnostics UI in `MainForm.cs` and `NetworkProber.cs` updates.
+- **Linux (New)**: Added zero-dependency `linux/netpulse.py` supporting CLI probing (`probe`), network diagnostics (`diag`), HTML report export, and a local web dashboard (`--web`).
+
+---
+
 ## [v2.7] — 2026-12-14
 
 ### Android & Windows Reliability, TLS Verification, and UX Improvements

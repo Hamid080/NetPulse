@@ -331,7 +331,7 @@ public final class NetworkProber {
                     OutputStream out = activeSock.getOutputStream();
                     String req = "HEAD " + target.path + " HTTP/1.1\r\n"
                             + "Host: " + target.host + "\r\n"
-                            + "User-Agent: NetPulse/2.6\r\n"
+                            + "User-Agent: NetPulse/2.8\r\n"
                             + "Connection: close\r\n\r\n";
                     out.write(req.getBytes(StandardCharsets.US_ASCII));
                     out.flush();
@@ -596,7 +596,7 @@ public final class NetworkProber {
             conn = (HttpURLConnection) new URL("https://am.i.mullvad.net/json").openConnection();
             conn.setConnectTimeout(4500);
             conn.setReadTimeout(4500);
-            conn.setRequestProperty("User-Agent", "NetPulse/2.6");
+            conn.setRequestProperty("User-Agent", "NetPulse/2.8");
             if (conn.getResponseCode() == 200) {
                 String body = readAll(conn.getInputStream());
                 JSONObject json = new JSONObject(body);
@@ -627,7 +627,7 @@ public final class NetworkProber {
             cfConn = (HttpURLConnection) new URL("https://1.1.1.1/cdn-cgi/trace").openConnection();
             cfConn.setConnectTimeout(4500);
             cfConn.setReadTimeout(4500);
-            cfConn.setRequestProperty("User-Agent", "NetPulse/2.6");
+            cfConn.setRequestProperty("User-Agent", "NetPulse/2.8");
             if (cfConn.getResponseCode() == 200) {
                 String body = readAll(cfConn.getInputStream());
                 String ip = extractTrace(body, "ip=");
@@ -660,7 +660,7 @@ public final class NetworkProber {
                 conn = (HttpURLConnection) new URL(u).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(readTimeoutMs);
-                conn.setRequestProperty("User-Agent", "NetPulse/2.6");
+                conn.setRequestProperty("User-Agent", "NetPulse/2.8");
                 int code = conn.getResponseCode();
                 if (code != 200) continue;
 
@@ -704,7 +704,7 @@ public final class NetworkProber {
             conn.setReadTimeout(timeoutMs);
             conn.setFixedLengthStreamingMode(targetBytes);
             conn.setRequestProperty("Content-Type", "application/octet-stream");
-            conn.setRequestProperty("User-Agent", "NetPulse/2.6");
+            conn.setRequestProperty("User-Agent", "NetPulse/2.8");
 
             byte[] chunk = new byte[32768];
             for (int i = 0; i < chunk.length; i++) chunk[i] = (byte) (i & 0xFF);
@@ -760,13 +760,19 @@ public final class NetworkProber {
     }
 
     private static String readAll(InputStream in) throws Exception {
-        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         StringBuilder sb = new StringBuilder();
-        String line;
-        while ((line = br.readLine()) != null) {
-            sb.append(line).append('\n');
+        final int maxChars = 65536;
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (sb.length() + line.length() > maxChars) {
+                    int rem = Math.max(0, maxChars - sb.length());
+                    sb.append(line, 0, Math.min(rem, line.length()));
+                    break;
+                }
+                sb.append(line).append('\n');
+            }
         }
-        br.close();
         return sb.toString();
     }
 
@@ -855,7 +861,7 @@ public final class NetworkProber {
             OutputStream out = activeSock.getOutputStream();
             String req = "HEAD " + target.path + " HTTP/1.1\r\n"
                     + "Host: " + target.host + "\r\n"
-                    + "User-Agent: NetPulse/2.6\r\n"
+                    + "User-Agent: NetPulse/2.8\r\n"
                     + "Connection: close\r\n\r\n";
             out.write(req.getBytes(StandardCharsets.US_ASCII));
             out.flush();

@@ -526,14 +526,26 @@ public final class SessionRecorder {
             }
             return "Downloads/" + filename;
         } else {
-            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-            if (!dir.exists()) dir.mkdirs();
-            File out = new File(dir, filename);
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                fos.write(bytes);
-                fos.flush();
+            File pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            try {
+                if (!pubDir.exists()) pubDir.mkdirs();
+                File out = new File(pubDir, filename);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                return "Downloads/" + filename;
+            } catch (Exception permFallback) {
+                File appDir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (appDir == null) appDir = ctx.getFilesDir();
+                if (!appDir.exists()) appDir.mkdirs();
+                File out = new File(appDir, filename);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+                return out.getAbsolutePath();
             }
-            return "Downloads/" + filename;
         }
     }
 }
