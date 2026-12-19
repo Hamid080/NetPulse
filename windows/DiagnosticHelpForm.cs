@@ -218,6 +218,13 @@ public sealed class DiagnosticHelpForm : Form
 
     private static (string Key, string Title, string Body)[] GetEnglishSections() =>
     [
+        ("quic", "What is 'QUIC blocked' (HTTP/3)?",
+            "QUIC (the foundation of HTTP/3) is a modern UDP-based transport built to make websites, YouTube, and video calls faster:\n"
+            + "• Why it exists: Faster initial page loads, no full-page freeze when 1 packet drops (no head-of-line blocking), and smooth Wi-Fi ↔ 4G switching.\n"
+            + "• Why it's often blocked in Iran: QUIC encrypts headers from packet #1, making DPI inspection expensive — so ISPs block UDP/443 to force browsers back to TCP/443 and block QUIC-based VPNs.\n"
+            + "• Real-world impact: ~5–10% on stable Wi-Fi, ~15–30% smoother browsing/video on lossy mobile links, and ~0% impact on TCP-based tools (like SSH, Codex CLI, or Antigravity/agy).\n"
+            + "• Health Score stays pure: NetPulse does not subtract from your score for QUIC — it only shows this tag when UDP/443 is blocked."),
+
         ("attribution", "1. 3-Way Fault Attribution (Where is the problem?)",
             "Tests 3 layers at once so you know whether a slowdown is your Wi-Fi/router, a domestic outage, or international filtering:\n"
             + "• Tier 1 (Local Gateway): Checks your router/modem link.\n"
@@ -250,6 +257,13 @@ public sealed class DiagnosticHelpForm : Form
 
     private static (string Key, string Title, string Body)[] GetPersianSections() =>
     [
+        ("quic", "برچسب «QUIC blocked» (HTTP/3) یعنی چه؟",
+            "پروتکل QUIC (پایه HTTP/3) یک مسیر مدرن روی UDP است که برای سریع‌تر کردن وب‌گردی و ویدیو ساخته شده:\n"
+            + "• مزایای اصلی: باز شدن سریع‌تر سایت‌ها، قفل نشدن کل صفحه هنگام گم شدن یک بسته (پکت‌لاس)، و قطع نشدن اتصال موقع جابه‌جایی بین Wi-Fi و 4G/5G.\n"
+            + "• چرا در ایران اغلب بسته است؟ چون QUIC از همان ابتدا رمزنگاری شده و فیلتر کردن آن برای DPI سخت است؛ اپراتورها پورت UDP/443 را می‌بندند تا مرورگر به TCP برگردد و VPNهای مبتنی بر QUIC از کار بیفتند.\n"
+            + "• اثر واقعی روی تجربه کاربری: روی Wi-Fi سالم حدود ۵ تا ۱۰٪، روی موبایل پرنوسان حدود ۱۵ تا ۳۰٪ روان‌تر شدن وب و ویدیو؛ و روی ابزارهای مبتنی بر TCP (مثل SSH، Codex CLI و agy) تقریباً ۰٪ اثر دارد.\n"
+            + "• نمره سلامت تغییر نمی‌کند: NetPulse بابت این موضوع از نمره شما کم نمی‌کند و این برچسب فقط هنگام مسدود بودن QUIC ظاهر می‌شود."),
+
         ("attribution", "۱. تفکیک سه‌لایه خطا (مشکل از مودم است یا اینترنت بین‌الملل؟)",
             "این تست همزمان ۳ لایه را بررسی می‌کند تا دقیق بفهمید مشکل کجاست:\n"
             + "• لایه ۱ (مودم/گیت‌وی): سلامت ارتباط سیستم با روتر یا Wi-Fi.\n"

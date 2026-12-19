@@ -411,7 +411,7 @@ public final class DiagnosticEngine {
         if (quicOpen) {
             sb.append("  UDP/QUIC is open — WireGuard, Hysteria2, TUIC & VLESS Reality all viable.");
         } else if (openPorts >= 2) {
-            sb.append("  UDP/QUIC is blocked — avoid WireGuard/Hysteria2; use TCP VLESS Reality / XHTTP + Fragment.");
+            sb.append("  UDP/443 (QUIC) is blocked — Hysteria2/TUIC on 443 may fail; try WireGuard LWO / UDP-over-TCP (e.g. Mullvad) or TCP VLESS Reality + Fragment.");
         } else {
             sb.append("  Heavy port & UDP restriction — use CDN/WebSocket or TLS Fragment on TCP/443.");
         }
@@ -763,6 +763,12 @@ public final class DiagnosticEngine {
                 3, 'c', 'o', 'm', 0,
                 0x00, 0x01, 0x00, 0x01
         };
+    }
+
+    /** Lightweight check: returns true if UDP/443 QUIC responds on Cloudflare or Google. */
+    public static boolean isQuicOpen() {
+        if (probeQuicInitial("1.1.1.1", 443) > 0) return true;
+        return probeQuicInitial("8.8.8.8", 443) > 0;
     }
 
     /** Sends a 1200-byte RFC 9000 QUIC v1 Initial packet and checks for any QUIC server response. */

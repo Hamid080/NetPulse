@@ -131,6 +131,12 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private boolean diagRedactIp = true;
     private final AtomicBoolean diagRunning = new AtomicBoolean(false);
     private final AtomicBoolean diagCancel = new AtomicBoolean(false);
+    private LinearLayout quicBlockedRow;
+    private final AtomicBoolean quicCheckInFlight = new AtomicBoolean(false);
+    private volatile long lastQuicCheckMs = 0L;
+    private volatile String lastQuicTransport = "";
+    private volatile Boolean lastQuicOpen = null;
+    private static final long QUIC_RECHECK_INTERVAL_MS = 10L * 60L * 1000L;
     private Button btnDiagRunAll;
     private Button btnDiagStop;
     private Button btnDiagRedact;
@@ -430,6 +436,25 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         tvNetStatus = makeText("Probing real internet…", 12, 0xFF94A3B8, true);
         gradeCol.addView(tvNetStatus);
+
+        quicBlockedRow = new LinearLayout(this);
+        quicBlockedRow.setOrientation(LinearLayout.HORIZONTAL);
+        quicBlockedRow.setGravity(Gravity.CENTER_VERTICAL);
+        quicBlockedRow.setVisibility(View.GONE);
+
+        TextView tvQuicTag = makeText("QUIC blocked", 10.5f, 0xFFFACC15, true);
+        tvQuicTag.setPadding(dp(7), dp(2), dp(7), dp(2));
+        tvQuicTag.setBackground(makeRoundedBg(0xFF713F12, 0xFFFACC15, dp(8)));
+        tvQuicTag.setOnClickListener(v -> DiagnosticHelpDialog.show(this, "quic"));
+        quicBlockedRow.addView(tvQuicTag, lpWrapWrap(0, 0, dp(5), 0));
+
+        TextView tvQuicHelp = makeText("?", 10.5f, 0xFF38BDF8, true);
+        tvQuicHelp.setPadding(dp(6), dp(2), dp(6), dp(2));
+        tvQuicHelp.setBackground(makeRoundedBg(0xFF1E293B, 0xFF38BDF8, dp(8)));
+        tvQuicHelp.setOnClickListener(v -> DiagnosticHelpDialog.show(this, "quic"));
+        quicBlockedRow.addView(tvQuicHelp);
+
+        gradeCol.addView(quicBlockedRow, lpWrapWrap(0, dp(4), 0, 0));
 
         tvLiveSpeed = makeText("↓ 0\n↑ 0", 13, 0xFFCBD5E1, true);
         tvLiveSpeed.setGravity(Gravity.END);
@@ -1769,6 +1794,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 tvTransport.setText(NetworkProber.detectTransport(this) + " • PAUSED");
                 tvScore.setText("⏸");
                 tvScore.setTextColor(0xFF94A3B8);
+                if (quicBlockedRow != null) quicBlockedRow.setVisibility(View.GONE);
                 tvGrade.setText("PAUSED");
                 tvGrade.setTextColor(0xFF94A3B8);
                 tvNetStatus.setVisibility(View.VISIBLE);
@@ -1793,6 +1819,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 tvTransport.setText("No Network • STANDBY");
                 tvScore.setText("OFF");
                 tvScore.setTextColor(0xFF64748B);
+                if (quicBlockedRow != null) quicBlockedRow.setVisibility(View.GONE);
                 tvGrade.setText("NO INTERNET");
                 tvGrade.setTextColor(0xFF94A3B8);
                 tvNetStatus.setVisibility(View.VISIBLE);
@@ -1902,6 +1929,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 info.append("\n").append(latest.errorDetail);
             }
             tvTargetInfo.setText(info.toString());
+            maybeCheckQuicStatus(latest.transportLabel, latest.qualityScore > 0);
         });
     }
 
@@ -2319,6 +2347,41 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                         Toast.makeText(this, "HTML export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
                     }
                 });
+            }
+        });
+    }
+
+    private void maybeCheckQuicStatus(String transport, boolean isOnline) {
+        if (quicBlockedRow == null) return;
+        if (!isOnline) {
+            quicBlockedRow.setVisibility(View.GONE);
+            return;
+        }
+        String tr = transport == null ? "" : transport;
+        long now = System.currentTimeMillis();
+        boolean needCheck = (lastQuicOpen == null)
+                || !tr.equals(lastQuicTransport)
+                || (now - lastQuicCheckMs) >= QUIC_RECHECK_INTERVAL_MS;
+
+        if (lastQuicOpen != null) {
+            quicBlockedRow.setVisibility(lastQuicOpen ? View.GONE : View.VISIBLE);
+        }
+        if (!needCheck || diagExec.isShutdown() || !quicCheckInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        diagExec.execute(() -> {
+            try {
+                boolean open = DiagnosticEngine.isQuicOpen();
+                lastQuicOpen = open;
+                lastQuicCheckMs = System.currentTimeMillis();
+                lastQuicTransport = tr;
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed() && quicBlockedRow != null) {
+                        quicBlockedRow.setVisibility(open ? View.GONE : View.VISIBLE);
+                    }
+                });
+            } finally {
+                quicCheckInFlight.set(false);
             }
         });
     }

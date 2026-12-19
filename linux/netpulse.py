@@ -488,7 +488,7 @@ def run_vpn_readiness(redact: bool = True) -> dict:
     if quic_open:
         lines.append("  UDP/QUIC is open — WireGuard, Hysteria2, TUIC & VLESS Reality all viable.")
     elif open_ports >= 2:
-        lines.append("  UDP/QUIC is blocked — avoid WireGuard/Hysteria2; use TCP VLESS Reality / XHTTP + Fragment.")
+        lines.append("  UDP/443 (QUIC) is blocked — Hysteria2/TUIC on 443 may fail; try WireGuard LWO / UDP-over-TCP (e.g. Mullvad) or TCP VLESS Reality + Fragment.")
     else:
         lines.append("  Heavy port & UDP restriction — use CDN/WebSocket or TLS Fragment on TCP/443.")
 
@@ -645,7 +645,7 @@ pre{margin:8px 0 0;background:var(--tile);border:1px solid #1e293b;border-radius
   <div id="viewMon">
     <div class="card">
       <div class="row between">
-        <div class="row"><div id="mScore" class="score">--</div><div><div id="mStatus" style="font-weight:700;font-size:15px">Ready</div><div id="mErr" class="sub">Single-socket TCP + HTTPS Real Delay</div></div></div>
+        <div class="row"><div id="mScore" class="score">--</div><div><div id="mStatus" style="font-weight:700;font-size:15px">Ready</div><div id="mErr" class="sub">Single-socket TCP + HTTPS Real Delay</div><div id="mQuic" class="row" style="display:none;margin-top:5px"><span class="badge b-WARN" style="cursor:pointer" onclick="openHelp('quic')">QUIC blocked</span><button class="btn btn-q" style="padding:2px 7px;font-size:11px" onclick="openHelp('quic')">?</button></div></div></div>
         <div class="row">
           <input id="mTarget" value="cp.cloudflare.com:443" style="background:var(--tile);color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:7px 9px;width:190px">
           <button class="btn btn-p" onclick="runMonitorProbe()">↻ Probe</button>
@@ -701,6 +701,7 @@ const MODS = [
 ];
 const HELP = {
   en:[
+    ['quic',"What is 'QUIC blocked' (HTTP/3)?","QUIC (HTTP/3) is a UDP transport for faster page loads, no head-of-line blocking on packet loss, and smooth Wi-Fi ↔ 4G switching. Iranian ISPs often block UDP/443 to force browsers back to inspectable TCP and block QUIC VPNs. Real impact: ~5–10% on clean Wi-Fi, ~15–30% on lossy mobile links, and ~0% on pure-TCP tools (SSH, Codex CLI, agy)."],
     ['attribution','1. 3-Way Fault Attribution','Tests 3 layers at once: Local Router, Domestic IR sites (Aparat/Digikala/Shaparak), and International (Cloudflare/Google/GitHub). If Tier 1 & 2 pass while Tier 3 fails, your modem is fine and the issue is international filtering.'],
     ['dns','2. DNS & Encrypted DNS Lab','DNS is the internet phonebook. Checks if your ISP returns fake dead-end IPs (10.10.34.x) or forces Google SafeSearch (216.239.38.120), and tests which encrypted DoH/DoT resolvers (Quad9, Google, AdGuard, Cloudflare) are open right now.'],
     ['dpi','3. DPI & Mid-Stream Download Stall','Detects when DPI cuts a connection during TLS/SNI handshake or freezes downloads mid-way around 5 KB, 41 KB, or 256 KB (common with GitHub & Fastly).'],
@@ -708,6 +709,7 @@ const HELP = {
     ['speed','5. Smart Speedtest (1 vs 4 Stream)','Compares 1 connection vs 4 parallel connections. If 1-stream speed is under 70% of 4-stream, your ISP is throttling single connections.']
   ],
   fa:[
+    ['quic','برچسب «QUIC blocked» (HTTP/3) یعنی چه؟','پروتکل QUIC (پایه HTTP/3) روی UDP باعث باز شدن سریع‌تر سایت‌ها، قفل نشدن صفحه هنگام پکت‌لاس و جابه‌جایی بی‌وقفه بین Wi-Fi و 4G می‌شود. در ایران UDP/443 اغلب بسته است تا مرورگر به TCP قابل فیلتر برگردد. اثر واقعی: حدود ۵–۱۰٪ روی Wi-Fi سالم، ۱۵–۳۰٪ روی موبایل پرنوسان، و تقریباً ۰٪ روی ابزارهای TCP مثل SSH، Codex CLI و agy.'],
     ['attribution','۱. تفکیک سه‌لایه خطا (مشکل از مودم است یا اینترنت بین‌الملل؟)','همزمان ۳ لایه را چک می‌کند: مودم شما، سایت‌های داخلی ایران (آپارات، دیجی‌کالا، شاپرک) و خارج از کشور. اگر داخل سالم ولی خارج قطع باشد، مودم سالم است و اختلال روی مسیر بین‌الملل است.'],
     ['dns','۲. آزمایشگاه DNS و DNS رمزنگاری‌شده','DNS مثل دفترچه تلفن اینترنت است. چک می‌کند آیا اپراتور آدرس جعلی (10.10.34.x) یا SafeSearch اجباری گوگل (216.239.38.120) می‌دهد و کدام DNS امن (Quad9، گوگل، ادگارد، کلادفلر) روی خط فعلی شما باز است.'],
     ['dpi','۳. تست DPI و قفل شدن دانلود وسط راه','تشخیص می‌دهد آیا فیلترینگ اتصال را در مرحله نام سایت (SNI) قطع می‌کند یا دانلودها را وسط راه سر ۵، ۴۱ یا ۲۵۶ کیلوبایت منجمد می‌کند (مشکل معروف گیت‌هاب و Fastly).'],
@@ -752,6 +754,7 @@ async function runMonitorProbe(){
   document.getElementById('mRd').textContent = r.real_ms > 0 ? r.real_ms + ' ms' : 'FAIL';
   document.getElementById('mDns').textContent = r.dns_ms > 0 ? r.dns_ms + ' ms' : '--';
   document.getElementById('mIp').textContent = r.ip || '--';
+  document.getElementById('mQuic').style.display = (r.ok && r.quic_open === false) ? 'flex' : 'none';
 }
 async function runOne(k){
   const bg = document.getElementById('bg-'+k);
@@ -792,7 +795,7 @@ runMonitorProbe();
 
 
 def serve_web_dashboard(host: str, port: int):
-    state = {"modules": {}}
+    state = {"modules": {}, "quic_open": None, "quic_ts": 0.0}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -814,6 +817,11 @@ def serve_web_dashboard(host: str, port: int):
             elif u.path == "/api/probe":
                 target = qs.get("target", ["cp.cloudflare.com:443"])[0]
                 res = single_socket_probe(target)
+                now_t = time.time()
+                if res.get("ok") and (state["quic_open"] is None or (now_t - state["quic_ts"]) >= 600.0):
+                    state["quic_open"] = (probe_quic_initial("1.1.1.1", 443) > 0 or probe_quic_initial("8.8.8.8", 443) > 0)
+                    state["quic_ts"] = now_t
+                res["quic_open"] = state["quic_open"]
                 self._send(200, "application/json", json.dumps(res).encode("utf-8"))
             elif u.path == "/api/diag":
                 mod = qs.get("module", ["attribution"])[0]

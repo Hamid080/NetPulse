@@ -399,7 +399,7 @@ public static class DiagnosticEngine
         if (quicOpen)
             sb.AppendLine("  UDP/QUIC is open — WireGuard, Hysteria2, TUIC & VLESS Reality all viable.");
         else if (openPorts >= 2)
-            sb.AppendLine("  UDP/QUIC is blocked — avoid WireGuard/Hysteria2; use TCP VLESS Reality / XHTTP + Fragment.");
+            sb.AppendLine("  UDP/443 (QUIC) is blocked — Hysteria2/TUIC on 443 may fail; try WireGuard LWO / UDP-over-TCP (e.g. Mullvad) or TCP VLESS Reality + Fragment.");
         else
             sb.AppendLine("  Heavy port & UDP restriction — use CDN/WebSocket or TLS Fragment on TCP/443.");
 
@@ -690,6 +690,12 @@ public static class DiagnosticEngine
             return -1;
         }
         catch { return -1; }
+    }
+
+    public static async Task<bool> IsQuicOpenAsync(CancellationToken ct)
+    {
+        if (await ProbeQuicInitialAsync("1.1.1.1", 443, ct).ConfigureAwait(false) > 0) return true;
+        return await ProbeQuicInitialAsync("8.8.8.8", 443, ct).ConfigureAwait(false) > 0;
     }
 
     private static async Task<int> ProbeQuicInitialAsync(string ip, int port, CancellationToken ct)

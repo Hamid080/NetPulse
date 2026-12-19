@@ -51,6 +51,12 @@ public sealed class MainForm : Form
     private bool _diagRedactIp = true;
     private bool _diagRunning;
     private CancellationTokenSource? _diagCts;
+    private FlowLayoutPanel _quicBlockedRow = null!;
+    private bool _quicCheckInFlight;
+    private long _lastQuicCheckMs;
+    private string _lastQuicTransport = "";
+    private bool? _lastQuicOpen;
+    private const long QuicRecheckIntervalMs = 10L * 60L * 1000L;
     private ModernButton _btnDiagRunAll = null!;
     private ModernButton _btnDiagStop = null!;
     private ModernButton _btnDiagRedact = null!;
@@ -451,6 +457,34 @@ public sealed class MainForm : Form
             AutoSize = true,
             Margin = new Padding(2, 0, 0, 10)
         };
+        _quicBlockedRow = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Visible = false,
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        var lblQuicTag = new Label
+        {
+            Text = "QUIC blocked",
+            Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+            ForeColor = AccentAmber,
+            BackColor = Color.FromArgb(0x71, 0x3F, 0x12),
+            AutoSize = true,
+            Cursor = Cursors.Hand,
+            Padding = new Padding(6, 2, 6, 2),
+            Margin = new Padding(0, 1, 5, 0)
+        };
+        lblQuicTag.Click += (_, _) => { using var f = new DiagnosticHelpForm("quic"); f.ShowDialog(this); };
+        var btnQuicQ = MakePillButton("?", BgBtn, BgBtnHover, AccentCyan, 24);
+        btnQuicQ.Height = 22;
+        btnQuicQ.Margin = new Padding(0);
+        btnQuicQ.Click += (_, _) => { using var f = new DiagnosticHelpForm("quic"); f.ShowDialog(this); };
+        _quicBlockedRow.Controls.Add(lblQuicTag);
+        _quicBlockedRow.Controls.Add(btnQuicQ);
+        AddStackRow(heroBody, _quicBlockedRow);
         AddStackRow(heroBody, _lblTargetInfo);
 
         // 4 Crisp, AutoSize, High-DPI-Safe Metric Tiles
@@ -868,6 +902,7 @@ public sealed class MainForm : Form
         bool offline = _engine.IsNoNetwork;
 
         _lblTransport.Text = _engine.CachedTransport;
+        MaybeCheckQuicStatus(_engine.CachedTransport, !paused && !offline && latest is { QualityScore: > 0 });
         _btnPause.Text = paused ? "▶ Resume" : "⏸ Pause";
         _miPause.Text = paused ? "Resume" : "Pause";
         _miRecord.Text = SessionRecorder.IsRecording ? "Stop Rec" : "Record";
@@ -1879,5 +1914,41 @@ public sealed class MainForm : Form
         {
             MessageBox.Show(this, $"HTML export failed: {ex.Message}", "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private void MaybeCheckQuicStatus(string transport, bool isOnline)
+    {
+        if (_quicBlockedRow == null) return;
+        if (!isOnline)
+        {
+            _quicBlockedRow.Visible = false;
+            return;
+        }
+        long now = Environment.TickCount64;
+        bool needCheck = !_lastQuicOpen.HasValue
+            || !string.Equals(transport, _lastQuicTransport, StringComparison.Ordinal)
+            || (now - _lastQuicCheckMs) >= QuicRecheckIntervalMs;
+
+        if (_lastQuicOpen.HasValue)
+            _quicBlockedRow.Visible = !_lastQuicOpen.Value;
+
+        if (!needCheck || _quicCheckInFlight) return;
+        _quicCheckInFlight = true;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                bool open = await DiagnosticEngine.IsQuicOpenAsync(_showListenerCts.Token).ConfigureAwait(false);
+                _lastQuicOpen = open;
+                _lastQuicCheckMs = Environment.TickCount64;
+                _lastQuicTransport = transport;
+                SafeUi(() =>
+                {
+                    if (_quicBlockedRow != null) _quicBlockedRow.Visible = !open;
+                });
+            }
+            catch { }
+            finally { _quicCheckInFlight = false; }
+        });
     }
 }

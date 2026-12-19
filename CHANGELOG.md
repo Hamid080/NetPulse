@@ -6,6 +6,13 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v2.9] — 2026-12-19
+
+### Cross-Platform QUIC Blocked Indicator & Help Guide
+- **Android, Windows & Linux**: Added live **QUIC blocked** status detection (rechecked every 10 minutes and on network/transport change) with a clickable `?` help guide explaining QUIC/UDP 443 blocking and mitigation.
+
+---
+
 ## [v2.8] — 2026-12-19
 
 ### Cross-Platform Diagnostics Engine & Linux Support
