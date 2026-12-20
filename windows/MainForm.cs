@@ -1841,8 +1841,7 @@ public sealed class MainForm : Form
         }
         if (_diagDetails.TryGetValue(r.Key, out var tb))
         {
-            tb.Text = r.Details.Replace("
-", Environment.NewLine);
+            tb.Text = r.Details.Replace("\n", Environment.NewLine);
             tb.Visible = !string.IsNullOrEmpty(r.Details);
         }
     }
@@ -1922,10 +1921,7 @@ public sealed class MainForm : Form
                 _diagLastResults.Values.ToList());
             string savedPath = DiagnosticEngine.ExportHtmlToDownloads(report);
             _lblDiagSuiteStatus.Text = $"Saved HTML: {Path.GetFileName(savedPath)}";
-            var open = MessageBox.Show(this, $"Saved HTML report to:
-{savedPath}
-
-Open in browser now?", "HTML Report Saved", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            var open = MessageBox.Show(this, $"Saved HTML report to:\n{savedPath}\n\nOpen in browser now?", "HTML Report Saved", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (open == DialogResult.Yes)
             {
                 Process.Start(new ProcessStartInfo(savedPath) { UseShellExecute = true });
