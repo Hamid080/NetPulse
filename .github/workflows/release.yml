@@ -185,6 +185,11 @@ jobs:
               out.write(body)
           PYEOF
 
+      - name: Prepare Linux script artifact
+        run: |
+          cp linux/netpulse.py "dist/NetPulse-Linux-${{ needs.build-android.outputs.tag }}.py"
+          chmod +x "dist/NetPulse-Linux-${{ needs.build-android.outputs.tag }}.py"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -196,3 +201,4 @@ jobs:
             dist/NetPulse-${{ needs.build-android.outputs.tag }}.apk
             dist/NetPulse-Windows-Standalone-${{ needs.build-android.outputs.tag }}.exe
             dist/NetPulse-Windows-Lite-${{ needs.build-android.outputs.tag }}.exe
+            dist/NetPulse-Linux-${{ needs.build-android.outputs.tag }}.py
