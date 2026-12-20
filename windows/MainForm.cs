@@ -53,7 +53,7 @@ public sealed class MainForm : Form
     private CancellationTokenSource? _diagCts;
     private FlowLayoutPanel _quicBlockedRow = null!;
     private Label _lblQuicTag = null!;
-    private Button _btnQuicRefresh = null!;
+    private ModernButton _btnQuicRefresh = null!;
     private bool _quicCheckInFlight;
     private long _lastQuicCheckMs;
     private string _lastQuicTransport = "";
