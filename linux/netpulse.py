@@ -645,7 +645,7 @@ pre{margin:8px 0 0;background:var(--tile);border:1px solid #1e293b;border-radius
   <div id="viewMon">
     <div class="card">
       <div class="row between">
-        <div class="row"><div id="mScore" class="score">--</div><div><div id="mStatus" style="font-weight:700;font-size:15px">Ready</div><div id="mErr" class="sub">Single-socket TCP + HTTPS Real Delay</div><div id="mQuic" class="row" style="display:none;margin-top:5px"><span class="badge b-WARN" style="cursor:pointer" onclick="openHelp('quic')">QUIC blocked</span><button class="btn btn-q" style="padding:2px 7px;font-size:11px" onclick="openHelp('quic')">?</button></div></div></div>
+        <div class="row"><div id="mScore" class="score">--</div><div><div id="mStatus" style="font-weight:700;font-size:15px">Ready</div><div id="mErr" class="sub">Single-socket TCP + HTTPS Real Delay</div><div id="mQuic" class="row" style="display:none;margin-top:5px"><span id="mQuicTag" class="badge b-WARN" style="cursor:pointer" onclick="openHelp('quic')">QUIC blocked</span><button id="mQuicRef" class="btn btn-q" style="padding:2px 7px;font-size:11px" title="Re-check QUIC" onclick="refreshQuic()">↻</button><button class="btn btn-q" style="padding:2px 7px;font-size:11px" onclick="openHelp('quic')">?</button></div></div></div>
         <div class="row">
           <input id="mTarget" value="cp.cloudflare.com:443" style="background:var(--tile);color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:7px 9px;width:190px">
           <button class="btn btn-p" onclick="runMonitorProbe()">↻ Probe</button>
@@ -754,7 +754,21 @@ async function runMonitorProbe(){
   document.getElementById('mRd').textContent = r.real_ms > 0 ? r.real_ms + ' ms' : 'FAIL';
   document.getElementById('mDns').textContent = r.dns_ms > 0 ? r.dns_ms + ' ms' : '--';
   document.getElementById('mIp').textContent = r.ip || '--';
-  document.getElementById('mQuic').style.display = (r.ok && r.quic_open === false) ? 'flex' : 'none';
+  renderQuic(r.ok ? r.quic_open : null, false);
+}
+function renderQuic(open, checking){
+  const row=document.getElementById('mQuic'), tag=document.getElementById('mQuicTag'), btn=document.getElementById('mQuicRef');
+  if(checking){ row.style.display='flex'; tag.textContent='QUIC …'; tag.className='badge b-IDLE'; btn.disabled=true; return; }
+  btn.disabled=false;
+  if(open===null || open===undefined){ row.style.display='none'; return; }
+  row.style.display='flex';
+  if(open){ tag.textContent='QUIC open'; tag.className='badge b-OK'; }
+  else { tag.textContent='QUIC blocked'; tag.className='badge b-WARN'; }
+}
+async function refreshQuic(){
+  renderQuic(null, true);
+  try{ const r=await (await fetch('/api/quic?force=1')).json(); renderQuic(r.quic_open, false); }
+  catch(e){ renderQuic(null, false); }
 }
 async function runOne(k){
   const bg = document.getElementById('bg-'+k);
@@ -766,6 +780,7 @@ async function runOne(k){
   document.getElementById('hl-'+k).textContent = `${r.headline} (${r.elapsed_ms} ms)`;
   const pre = document.getElementById('dt-'+k);
   pre.textContent = r.details; pre.style.display = 'block';
+  if(k==='vpn' && typeof r.headline==='string'){ renderQuic(r.headline.includes('UDP/QUIC Open'), false); }
 }
 async function runAll(){
   document.getElementById('btnAll').disabled = true;
@@ -795,7 +810,7 @@ runMonitorProbe();
 
 
 def serve_web_dashboard(host: str, port: int):
-    state = {"modules": {}, "quic_open": None, "quic_ts": 0.0}
+    state = {"modules": {}, "quic_open": None, "quic_ts": 0.0, "was_ok": False}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -818,16 +833,25 @@ def serve_web_dashboard(host: str, port: int):
                 target = qs.get("target", ["cp.cloudflare.com:443"])[0]
                 res = single_socket_probe(target)
                 now_t = time.time()
-                if res.get("ok") and (state["quic_open"] is None or (now_t - state["quic_ts"]) >= 600.0):
+                just_recovered = res.get("ok") and not state["was_ok"]
+                state["was_ok"] = bool(res.get("ok"))
+                if res.get("ok") and (state["quic_open"] is None or (just_recovered and (now_t - state["quic_ts"]) >= 15.0) or (now_t - state["quic_ts"]) >= 600.0):
                     state["quic_open"] = (probe_quic_initial("1.1.1.1", 443) > 0 or probe_quic_initial("8.8.8.8", 443) > 0)
                     state["quic_ts"] = now_t
-                res["quic_open"] = state["quic_open"]
+                res["quic_open"] = state["quic_open"] if res.get("ok") else None
                 self._send(200, "application/json", json.dumps(res).encode("utf-8"))
+            elif u.path == "/api/quic":
+                state["quic_open"] = (probe_quic_initial("1.1.1.1", 443) > 0 or probe_quic_initial("8.8.8.8", 443) > 0)
+                state["quic_ts"] = time.time()
+                self._send(200, "application/json", json.dumps({"quic_open": state["quic_open"]}).encode("utf-8"))
             elif u.path == "/api/diag":
                 mod = qs.get("module", ["attribution"])[0]
                 red = qs.get("redact", ["1"])[0] == "1"
                 res = run_module(mod, redact=red)
                 state["modules"][mod] = res
+                if mod == "vpn" and isinstance(res.get("headline"), str):
+                    state["quic_open"] = ("UDP/QUIC Open" in res["headline"])
+                    state["quic_ts"] = time.time()
                 self._send(200, "application/json", json.dumps(res).encode("utf-8"))
             elif u.path == "/api/export-html":
                 red = qs.get("redact", ["1"])[0] == "1"

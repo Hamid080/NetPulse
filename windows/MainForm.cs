@@ -52,11 +52,15 @@ public sealed class MainForm : Form
     private bool _diagRunning;
     private CancellationTokenSource? _diagCts;
     private FlowLayoutPanel _quicBlockedRow = null!;
+    private Label _lblQuicTag = null!;
+    private Button _btnQuicRefresh = null!;
     private bool _quicCheckInFlight;
     private long _lastQuicCheckMs;
     private string _lastQuicTransport = "";
     private bool? _lastQuicOpen;
+    private bool _wasOnlineForQuic;
     private const long QuicRecheckIntervalMs = 10L * 60L * 1000L;
+    private const long QuicMinRecheckMs = 15_000L;
     private ModernButton _btnDiagRunAll = null!;
     private ModernButton _btnDiagStop = null!;
     private ModernButton _btnDiagRedact = null!;
@@ -466,23 +470,28 @@ public sealed class MainForm : Form
             Visible = false,
             Margin = new Padding(0, 0, 0, 4)
         };
-        var lblQuicTag = new Label
+        _lblQuicTag = new Label
         {
-            Text = "QUIC blocked",
+            Text = "QUIC …",
             Font = new Font("Segoe UI", 8f, FontStyle.Bold),
-            ForeColor = AccentAmber,
-            BackColor = Color.FromArgb(0x71, 0x3F, 0x12),
+            ForeColor = AccentCyan,
+            BackColor = BgBtn,
             AutoSize = true,
             Cursor = Cursors.Hand,
             Padding = new Padding(6, 2, 6, 2),
             Margin = new Padding(0, 1, 5, 0)
         };
-        lblQuicTag.Click += (_, _) => { using var f = new DiagnosticHelpForm("quic"); f.ShowDialog(this); };
+        _lblQuicTag.Click += (_, _) => { using var f = new DiagnosticHelpForm("quic"); f.ShowDialog(this); };
+        _btnQuicRefresh = MakePillButton("↻", BgBtn, BgBtnHover, FgMuted, 26);
+        _btnQuicRefresh.Height = 22;
+        _btnQuicRefresh.Margin = new Padding(0, 0, 5, 0);
+        _btnQuicRefresh.Click += (_, _) => TriggerQuicCheck(_engine.CachedTransport, manual: true);
         var btnQuicQ = MakePillButton("?", BgBtn, BgBtnHover, AccentCyan, 24);
         btnQuicQ.Height = 22;
         btnQuicQ.Margin = new Padding(0);
         btnQuicQ.Click += (_, _) => { using var f = new DiagnosticHelpForm("quic"); f.ShowDialog(this); };
-        _quicBlockedRow.Controls.Add(lblQuicTag);
+        _quicBlockedRow.Controls.Add(_lblQuicTag);
+        _quicBlockedRow.Controls.Add(_btnQuicRefresh);
         _quicBlockedRow.Controls.Add(btnQuicQ);
         AddStackRow(heroBody, _quicBlockedRow);
         AddStackRow(heroBody, _lblTargetInfo);
@@ -1797,6 +1806,14 @@ public sealed class MainForm : Form
     private void ApplyModuleResultUi(DiagnosticEngine.ModuleResult r)
     {
         _diagLastResults[r.Key] = r;
+        if (r.Key == "vpn" && !string.IsNullOrEmpty(r.Headline))
+        {
+            bool diagQuicOpen = r.Headline.Contains("UDP/QUIC Open", StringComparison.Ordinal);
+            _lastQuicOpen = diagQuicOpen;
+            _lastQuicCheckMs = Environment.TickCount64;
+            _lastQuicTransport = _engine.CachedTransport;
+            RenderQuicBadge(diagQuicOpen, checking: false);
+        }
         Color fg = r.Status switch
         {
             "OK" => AccentGreen,
@@ -1824,7 +1841,8 @@ public sealed class MainForm : Form
         }
         if (_diagDetails.TryGetValue(r.Key, out var tb))
         {
-            tb.Text = r.Details.Replace("\n", Environment.NewLine);
+            tb.Text = r.Details.Replace("
+", Environment.NewLine);
             tb.Visible = !string.IsNullOrEmpty(r.Details);
         }
     }
@@ -1904,7 +1922,10 @@ public sealed class MainForm : Form
                 _diagLastResults.Values.ToList());
             string savedPath = DiagnosticEngine.ExportHtmlToDownloads(report);
             _lblDiagSuiteStatus.Text = $"Saved HTML: {Path.GetFileName(savedPath)}";
-            var open = MessageBox.Show(this, $"Saved HTML report to:\n{savedPath}\n\nOpen in browser now?", "HTML Report Saved", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            var open = MessageBox.Show(this, $"Saved HTML report to:
+{savedPath}
+
+Open in browser now?", "HTML Report Saved", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (open == DialogResult.Yes)
             {
                 Process.Start(new ProcessStartInfo(savedPath) { UseShellExecute = true });
@@ -1916,24 +1937,68 @@ public sealed class MainForm : Form
         }
     }
 
+    private void RenderQuicBadge(bool? open, bool checking)
+    {
+        if (_quicBlockedRow == null || _lblQuicTag == null) return;
+        _quicBlockedRow.Visible = true;
+        if (checking)
+        {
+            _lblQuicTag.Text = "QUIC …";
+            _lblQuicTag.ForeColor = AccentCyan;
+            _lblQuicTag.BackColor = BgBtn;
+            if (_btnQuicRefresh != null) _btnQuicRefresh.Enabled = false;
+            return;
+        }
+        if (_btnQuicRefresh != null) _btnQuicRefresh.Enabled = true;
+        if (!open.HasValue)
+        {
+            _quicBlockedRow.Visible = false;
+            return;
+        }
+        if (open.Value)
+        {
+            _lblQuicTag.Text = "QUIC open";
+            _lblQuicTag.ForeColor = AccentGreen;
+            _lblQuicTag.BackColor = Color.FromArgb(0x14, 0x53, 0x2D);
+        }
+        else
+        {
+            _lblQuicTag.Text = "QUIC blocked";
+            _lblQuicTag.ForeColor = AccentAmber;
+            _lblQuicTag.BackColor = Color.FromArgb(0x71, 0x3F, 0x12);
+        }
+    }
+
     private void MaybeCheckQuicStatus(string transport, bool isOnline)
     {
         if (_quicBlockedRow == null) return;
         if (!isOnline)
         {
+            _wasOnlineForQuic = false;
             _quicBlockedRow.Visible = false;
             return;
         }
         long now = Environment.TickCount64;
+        bool justRecovered = !_wasOnlineForQuic;
+        _wasOnlineForQuic = true;
+
         bool needCheck = !_lastQuicOpen.HasValue
             || !string.Equals(transport, _lastQuicTransport, StringComparison.Ordinal)
+            || (justRecovered && (now - _lastQuicCheckMs) >= QuicMinRecheckMs)
             || (now - _lastQuicCheckMs) >= QuicRecheckIntervalMs;
 
-        if (_lastQuicOpen.HasValue)
-            _quicBlockedRow.Visible = !_lastQuicOpen.Value;
+        if (_lastQuicOpen.HasValue && !_quicCheckInFlight)
+            RenderQuicBadge(_lastQuicOpen, checking: false);
 
-        if (!needCheck || _quicCheckInFlight) return;
+        if (needCheck)
+            TriggerQuicCheck(transport, manual: false);
+    }
+
+    private void TriggerQuicCheck(string transport, bool manual)
+    {
+        if (_quicCheckInFlight) return;
         _quicCheckInFlight = true;
+        if (manual) SafeUi(() => RenderQuicBadge(_lastQuicOpen, checking: true));
         _ = Task.Run(async () =>
         {
             try
@@ -1942,12 +2007,9 @@ public sealed class MainForm : Form
                 _lastQuicOpen = open;
                 _lastQuicCheckMs = Environment.TickCount64;
                 _lastQuicTransport = transport;
-                SafeUi(() =>
-                {
-                    if (_quicBlockedRow != null) _quicBlockedRow.Visible = !open;
-                });
+                SafeUi(() => RenderQuicBadge(open, checking: false));
             }
-            catch { }
+            catch { SafeUi(() => RenderQuicBadge(_lastQuicOpen, checking: false)); }
             finally { _quicCheckInFlight = false; }
         });
     }

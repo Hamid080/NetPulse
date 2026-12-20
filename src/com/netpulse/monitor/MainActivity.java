@@ -132,11 +132,15 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private final AtomicBoolean diagRunning = new AtomicBoolean(false);
     private final AtomicBoolean diagCancel = new AtomicBoolean(false);
     private LinearLayout quicBlockedRow;
+    private TextView tvQuicTag;
+    private TextView btnQuicRefresh;
     private final AtomicBoolean quicCheckInFlight = new AtomicBoolean(false);
     private volatile long lastQuicCheckMs = 0L;
     private volatile String lastQuicTransport = "";
     private volatile Boolean lastQuicOpen = null;
+    private volatile boolean wasOnlineForQuic = false;
     private static final long QUIC_RECHECK_INTERVAL_MS = 10L * 60L * 1000L;
+    private static final long QUIC_MIN_RECHECK_MS = 15_000L;
     private Button btnDiagRunAll;
     private Button btnDiagStop;
     private Button btnDiagRedact;
@@ -442,11 +446,22 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         quicBlockedRow.setGravity(Gravity.CENTER_VERTICAL);
         quicBlockedRow.setVisibility(View.GONE);
 
-        TextView tvQuicTag = makeText("QUIC blocked", 10.5f, 0xFFFACC15, true);
+        tvQuicTag = makeText("QUIC …", 10.5f, 0xFF38BDF8, true);
         tvQuicTag.setPadding(dp(7), dp(2), dp(7), dp(2));
-        tvQuicTag.setBackground(makeRoundedBg(0xFF713F12, 0xFFFACC15, dp(8)));
+        tvQuicTag.setBackground(makeRoundedBg(0xFF1E293B, 0xFF38BDF8, dp(8)));
         tvQuicTag.setOnClickListener(v -> DiagnosticHelpDialog.show(this, "quic"));
         quicBlockedRow.addView(tvQuicTag, lpWrapWrap(0, 0, dp(5), 0));
+
+        btnQuicRefresh = makeText("↻", 11f, 0xFF94A3B8, true);
+        btnQuicRefresh.setGravity(Gravity.CENTER);
+        btnQuicRefresh.setPadding(dp(6), dp(2), dp(6), dp(2));
+        btnQuicRefresh.setBackground(makeRoundedBg(0xFF1E293B, 0xFF475569, dp(8)));
+        btnQuicRefresh.setOnClickListener(v -> {
+            ProbeResult cur = LiveState.getLatest();
+            String tr = cur != null && cur.transportLabel != null ? cur.transportLabel : lastQuicTransport;
+            triggerQuicCheck(tr, true);
+        });
+        quicBlockedRow.addView(btnQuicRefresh, lpWrapWrap(0, 0, dp(5), 0));
 
         TextView tvQuicHelp = makeText("?", 10.5f, 0xFF38BDF8, true);
         tvQuicHelp.setPadding(dp(6), dp(2), dp(6), dp(2));
@@ -2230,7 +2245,19 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         synchronized (diagLastResults) {
             diagLastResults.put(r.key, r);
         }
+        if ("vpn".equals(r.key) && r.headline != null) {
+            boolean diagQuicOpen = r.headline.contains("UDP/QUIC Open");
+            lastQuicOpen = diagQuicOpen;
+            lastQuicCheckMs = System.currentTimeMillis();
+            ProbeResult cur = LiveState.getLatest();
+            if (cur != null && cur.transportLabel != null) {
+                lastQuicTransport = cur.transportLabel;
+            }
+        }
         runOnUiThread(() -> {
+            if ("vpn".equals(r.key) && lastQuicOpen != null) {
+                renderQuicBadge(lastQuicOpen, false);
+            }
             if (isFinishing() || isDestroyed()) return;
             TextView b = diagBadges.get(r.key);
             int fg = 0xFF38BDF8;
@@ -2351,23 +2378,64 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         });
     }
 
+    private void renderQuicBadge(Boolean open, boolean checking) {
+        if (isFinishing() || isDestroyed() || quicBlockedRow == null || tvQuicTag == null) return;
+        quicBlockedRow.setVisibility(View.VISIBLE);
+        if (checking) {
+            tvQuicTag.setText("QUIC …");
+            tvQuicTag.setTextColor(0xFF38BDF8);
+            tvQuicTag.setBackground(makeRoundedBg(0xFF1E293B, 0xFF38BDF8, dp(8)));
+            if (btnQuicRefresh != null) btnQuicRefresh.setEnabled(false);
+            return;
+        }
+        if (btnQuicRefresh != null) btnQuicRefresh.setEnabled(true);
+        if (open == null) {
+            quicBlockedRow.setVisibility(View.GONE);
+            return;
+        }
+        if (open) {
+            tvQuicTag.setText("QUIC open");
+            tvQuicTag.setTextColor(0xFF4ADE80);
+            tvQuicTag.setBackground(makeRoundedBg(0xFF14532D, 0xFF4ADE80, dp(8)));
+        } else {
+            tvQuicTag.setText("QUIC blocked");
+            tvQuicTag.setTextColor(0xFFFACC15);
+            tvQuicTag.setBackground(makeRoundedBg(0xFF713F12, 0xFFFACC15, dp(8)));
+        }
+    }
+
     private void maybeCheckQuicStatus(String transport, boolean isOnline) {
         if (quicBlockedRow == null) return;
         if (!isOnline) {
+            wasOnlineForQuic = false;
             quicBlockedRow.setVisibility(View.GONE);
             return;
         }
         String tr = transport == null ? "" : transport;
         long now = System.currentTimeMillis();
+        boolean justRecovered = !wasOnlineForQuic;
+        wasOnlineForQuic = true;
+
         boolean needCheck = (lastQuicOpen == null)
                 || !tr.equals(lastQuicTransport)
+                || (justRecovered && (now - lastQuicCheckMs) >= QUIC_MIN_RECHECK_MS)
                 || (now - lastQuicCheckMs) >= QUIC_RECHECK_INTERVAL_MS;
 
-        if (lastQuicOpen != null) {
-            quicBlockedRow.setVisibility(lastQuicOpen ? View.GONE : View.VISIBLE);
+        if (lastQuicOpen != null && !quicCheckInFlight.get()) {
+            renderQuicBadge(lastQuicOpen, false);
         }
-        if (!needCheck || diagExec.isShutdown() || !quicCheckInFlight.compareAndSet(false, true)) {
+        if (needCheck) {
+            triggerQuicCheck(tr, false);
+        }
+    }
+
+    private void triggerQuicCheck(String transport, boolean manual) {
+        if (diagExec.isShutdown() || !quicCheckInFlight.compareAndSet(false, true)) {
             return;
+        }
+        final String tr = transport == null ? "" : transport;
+        if (manual) {
+            runOnUiThread(() -> renderQuicBadge(lastQuicOpen, true));
         }
         diagExec.execute(() -> {
             try {
@@ -2375,11 +2443,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 lastQuicOpen = open;
                 lastQuicCheckMs = System.currentTimeMillis();
                 lastQuicTransport = tr;
-                runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed() && quicBlockedRow != null) {
-                        quicBlockedRow.setVisibility(open ? View.GONE : View.VISIBLE);
-                    }
-                });
+                runOnUiThread(() -> renderQuicBadge(open, false));
             } finally {
                 quicCheckInFlight.set(false);
             }

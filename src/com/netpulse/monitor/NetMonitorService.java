@@ -62,6 +62,10 @@ public final class NetMonitorService extends Service {
 
     private final NetworkProber prober = new NetworkProber();
     private final AtomicBoolean steadyProbeInFlight = new AtomicBoolean(false);
+    private volatile int consecutiveFailures = 0;
+    private volatile int consecutiveSuccesses = 0;
+    private volatile boolean wasInOutage = false;
+    private volatile boolean adaptiveFastMode = false;
     private volatile boolean paused = false;
     private volatile boolean foregroundStarted = false;
     private volatile boolean screenOn = true;
@@ -477,7 +481,12 @@ public final class NetMonitorService extends Service {
                 return;
             }
             syncSpeedLoop();
-            startWarmupCycle();
+            String tr = cachedTransport == null ? "" : cachedTransport;
+            if (tr.contains("VPN")) {
+                startVpnHandshakeWarmup();
+            } else {
+                startWarmupCycle();
+            }
         }, 1500L, TimeUnit.MILLISECONDS);
     }
 
@@ -692,6 +701,11 @@ public final class NetMonitorService extends Service {
         noNetworkStandby = false;
         LiveState.setNoNetwork(false);
 
+        consecutiveFailures = 0;
+        consecutiveSuccesses = 0;
+        wasInOutage = false;
+        adaptiveFastMode = false;
+
         final long gen = prober.resetWindow();
         LiveState.resetMetricsKeepChart();
         LiveState.setWarmup(LiveState.PHASE_CALCULATING, 3);
@@ -764,17 +778,136 @@ public final class NetMonitorService extends Service {
         }, 10000L, TimeUnit.MILLISECONDS));
     }
 
+    /**
+     * Handshake-aware warmup for VPN transitions:
+     * Waits lightly (every 1.5s, up to ~20s) for the first healthy tunnel probe so slow
+     * VPN handshakes do not poison the 20-sample rolling window with failures, then runs
+     * a crisp 5-second mini-warmup (1 probe/sec) before entering the steady loop.
+     */
+    private synchronized void startVpnHandshakeWarmup() {
+        cancelProbeSchedule();
+        steadyProbeInFlight.set(false);
+
+        if (!hasActiveInternetNetwork()) {
+            enterNoNetworkStandby();
+            return;
+        }
+        noNetworkStandby = false;
+        LiveState.setNoNetwork(false);
+        consecutiveFailures = 0;
+        consecutiveSuccesses = 0;
+        wasInOutage = false;
+        adaptiveFastMode = false;
+
+        final long gen = prober.resetWindow();
+        LiveState.resetMetricsKeepChart();
+        LiveState.setWarmup(LiveState.PHASE_CALCULATING, 3);
+        updateNotification(null, true);
+
+        if (probePool == null || probePool.isShutdown()) return;
+        probePool.execute(() -> {
+            final int maxAttempts = 13; // ~20s max wait for slow VPN handshake
+            for (int attempt = 0; attempt < maxAttempts; attempt++) {
+                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                if (!hasActiveInternetNetwork()) {
+                    enterNoNetworkStandby();
+                    return;
+                }
+                String target = Prefs.getTarget(this);
+                String mode = Prefs.getMode(this);
+                ProbeResult res = prober.probe(this, target, mode, currentRxBps, currentTxBps, false, gen, cachedTransport);
+                if (res == null || paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                boolean ok = isProbeHealthy(res);
+                if (ok) {
+                    // Discard any handshake-wait failures and run a clean 5s mini-warmup
+                    startRecoveryBurst(5);
+                    return;
+                }
+                if (attempt >= 2) {
+                    // After ~3s of waiting, surface live connecting/0% state while still waiting
+                    LiveState.setWarmup(LiveState.PHASE_NORMALISING, 0);
+                    LiveState.pushProbe(res);
+                    updateNotification(res, false);
+                }
+                try {
+                    Thread.sleep(1500L);
+                } catch (InterruptedException ie) {
+                    return;
+                }
+            }
+            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+            wasInOutage = true;
+            adaptiveFastMode = true;
+            LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
+            startSteadyLoop(gen, getActiveSteadyIntervalSec());
+        });
+    }
+
+    /**
+     * Soft-resets outage samples while preserving chart history, then fires a short
+     * 1-probe/sec recovery burst so the Health Score snaps quickly to live quality.
+     */
+    private synchronized void startRecoveryBurst(final int burstProbes) {
+        cancelProbeSchedule();
+        steadyProbeInFlight.set(false);
+        if (!hasActiveInternetNetwork()) {
+            enterNoNetworkStandby();
+            return;
+        }
+        consecutiveFailures = 0;
+        consecutiveSuccesses = 0;
+        wasInOutage = false;
+        adaptiveFastMode = false;
+
+        final long gen = prober.resetWindow();
+        LiveState.resetMetricsKeepChart();
+        LiveState.setWarmup(LiveState.PHASE_NORMALISING, 0);
+
+        int count = Math.max(3, burstProbes);
+        for (int i = 0; i < count; i++) {
+            probeSchedule.add(scheduler.schedule(() -> {
+                if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+                dispatchAsyncProbe(gen, false);
+            }, i * 1000L, TimeUnit.MILLISECONDS));
+        }
+        probeSchedule.add(scheduler.schedule(() -> {
+            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+            LiveState.setWarmup(LiveState.PHASE_IDLE, 0);
+            updateNotification(LiveState.getLatest(), true);
+            startSteadyLoop(gen, getActiveSteadyIntervalSec());
+        }, count * 1000L, TimeUnit.MILLISECONDS));
+    }
+
+    private static boolean isProbeHealthy(ProbeResult res) {
+        return res != null && res.qualityScore > 0 && res.tcpSuccess && (!res.realAttempted || res.realSuccess);
+    }
+
     private synchronized void startSteadyLoop(final long gen, final int intervalSec) {
-        int sec = Math.max(2, intervalSec);
-        probeSchedule.add(scheduler.scheduleWithFixedDelay(() -> {
-            if (paused || prober.getGeneration() != gen) return;
-            if (!steadyProbeInFlight.compareAndSet(false, true)) return;
+        scheduleNextSteadyProbe(gen, Math.max(2, intervalSec));
+    }
+
+    private synchronized void scheduleNextSteadyProbe(final long gen, final int baseIntervalSec) {
+        if (paused || noNetworkStandby || scheduler == null || scheduler.isShutdown() || prober.getGeneration() != gen) {
+            return;
+        }
+        long delayMs = (adaptiveFastMode && screenOn)
+                ? 2500L
+                : (Math.max(2, baseIntervalSec) * 1000L);
+        probeSchedule.add(scheduler.schedule(() -> {
+            if (paused || noNetworkStandby || prober.getGeneration() != gen) return;
+            if (!steadyProbeInFlight.compareAndSet(false, true)) {
+                scheduleNextSteadyProbe(gen, getActiveSteadyIntervalSec());
+                return;
+            }
             try {
                 runProbeSync(gen, false);
             } finally {
                 steadyProbeInFlight.set(false);
             }
-        }, sec, sec, TimeUnit.SECONDS));
+            if (!paused && !noNetworkStandby && prober.getGeneration() == gen) {
+                scheduleNextSteadyProbe(gen, getActiveSteadyIntervalSec());
+            }
+        }, delayMs, TimeUnit.MILLISECONDS));
     }
 
     private void dispatchAsyncProbe(final long gen, final boolean fastBurst) {
@@ -797,6 +930,28 @@ public final class NetMonitorService extends Service {
             SessionRecorder.recordSample(res);
             if (LiveState.getWarmupPhase() != LiveState.PHASE_CALCULATING) {
                 updateNotification(res, false);
+            }
+            // Adaptive incident probing & flapping-safe recovery boost (steady state only)
+            if (LiveState.getWarmupPhase() == LiveState.PHASE_IDLE) {
+                boolean ok = isProbeHealthy(res);
+                if (!ok) {
+                    consecutiveFailures++;
+                    consecutiveSuccesses = 0;
+                    if (consecutiveFailures >= 3 || res.qualityScore == 0) {
+                        wasInOutage = true;
+                    }
+                    adaptiveFastMode = true;
+                } else {
+                    consecutiveSuccesses++;
+                    if (wasInOutage && consecutiveSuccesses >= 2) {
+                        startRecoveryBurst(4);
+                        return;
+                    }
+                    if (consecutiveSuccesses >= 2) {
+                        consecutiveFailures = 0;
+                        adaptiveFastMode = false;
+                    }
+                }
             }
         } catch (Throwable ignored) {}
     }

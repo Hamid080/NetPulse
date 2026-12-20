@@ -31,6 +31,10 @@ public sealed class MonitorEngine : IDisposable
     private CancellationTokenSource? _speedLoopCts;
     private CancellationTokenSource? _netDebounceCts;
     private int _steadyInFlight;
+    private int _consecutiveFailures;
+    private int _consecutiveSuccesses;
+    private bool _wasInOutage;
+    private bool _adaptiveFastMode;
 
     private long _lastRxBytes = -1;
     private long _lastTxBytes = -1;
@@ -232,7 +236,10 @@ public sealed class MonitorEngine : IDisposable
                     return;
                 }
                 SyncSpeedLoop();
-                StartWarmupCycle();
+                if (_cachedTransport.Contains("VPN", StringComparison.OrdinalIgnoreCase))
+                    StartVpnHandshakeWarmup();
+                else
+                    StartWarmupCycle();
             }
             catch (OperationCanceledException) { }
         });
@@ -392,6 +399,10 @@ public sealed class MonitorEngine : IDisposable
             return;
         }
         _noNetwork = false;
+        _consecutiveFailures = 0;
+        _consecutiveSuccesses = 0;
+        _wasInOutage = false;
+        _adaptiveFastMode = false;
 
         long gen = _prober.ResetWindow();
         lock (_stateLock)
@@ -490,12 +501,128 @@ public sealed class MonitorEngine : IDisposable
         }, ct);
     }
 
+    private static bool IsProbeHealthy(ProbeResult? res)
+        => res is { QualityScore: > 0, TcpSuccess: true } && (!res.RealAttempted || res.RealSuccess);
+
+    private void StartVpnHandshakeWarmup()
+    {
+        CancelProbeSchedule();
+        Interlocked.Exchange(ref _steadyInFlight, 0);
+        var check = NetworkProber.DetectNetworkState();
+        _cachedTransport = check.Transport;
+        if (!check.Online)
+        {
+            EnterNoNetworkStandby();
+            return;
+        }
+        _noNetwork = false;
+        _consecutiveFailures = 0;
+        _consecutiveSuccesses = 0;
+        _wasInOutage = false;
+        _adaptiveFastMode = false;
+
+        long gen = _prober.ResetWindow();
+        lock (_stateLock)
+        {
+            _latest = null;
+            if (_history.Count > 0) _pendingSessionBreak = true;
+        }
+        _warmupPhase = PhaseCalculating;
+        _calcSecondsLeft = 3;
+        RaiseStateChanged();
+
+        var cts = new CancellationTokenSource();
+        _probeScheduleCts = cts;
+        var ct = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                const int maxAttempts = 13; // ~20s max wait for VPN handshake
+                for (int attempt = 0; attempt < maxAttempts; attempt++)
+                {
+                    if (ct.IsCancellationRequested || !_running || _paused || _noNetwork || _prober.GetGeneration() != gen) return;
+                    var res = await _prober.ProbeAsync(_prefs.Target, _prefs.Mode, CurrentRxBps, CurrentTxBps, false, gen, _cachedTransport, ct);
+                    if (res == null || ct.IsCancellationRequested || _prober.GetGeneration() != gen) return;
+                    if (IsProbeHealthy(res))
+                    {
+                        StartRecoveryBurst(5);
+                        return;
+                    }
+                    if (attempt >= 2)
+                    {
+                        _warmupPhase = PhaseNormalising;
+                        lock (_stateLock)
+                        {
+                            _latest = res;
+                            _history.Add(res);
+                            while (_history.Count > MaxHistory) _history.RemoveAt(0);
+                        }
+                        RaiseStateChanged();
+                    }
+                    await Task.Delay(1500, ct);
+                }
+                if (ct.IsCancellationRequested || _prober.GetGeneration() != gen) return;
+                _wasInOutage = true;
+                _adaptiveFastMode = true;
+                _warmupPhase = PhaseIdle;
+                RaiseStateChanged();
+                await RunSteadyLoopAsync(gen, ct);
+            }
+            catch (OperationCanceledException) { }
+        }, ct);
+    }
+
+    private void StartRecoveryBurst(int burstProbes)
+    {
+        CancelProbeSchedule();
+        Interlocked.Exchange(ref _steadyInFlight, 0);
+        _consecutiveFailures = 0;
+        _consecutiveSuccesses = 0;
+        _wasInOutage = false;
+        _adaptiveFastMode = false;
+
+        long gen = _prober.ResetWindow();
+        lock (_stateLock)
+        {
+            _latest = null;
+            if (_history.Count > 0) _pendingSessionBreak = true;
+        }
+        _warmupPhase = PhaseNormalising;
+        _calcSecondsLeft = 0;
+        RaiseStateChanged();
+
+        var cts = new CancellationTokenSource();
+        _probeScheduleCts = cts;
+        var ct = cts.Token;
+        int count = Math.Max(3, burstProbes);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (ct.IsCancellationRequested || _prober.GetGeneration() != gen) return;
+                    _ = RunProbeAsync(gen, fastBurst: false, ct);
+                    await Task.Delay(1000, ct);
+                }
+                if (ct.IsCancellationRequested || _prober.GetGeneration() != gen) return;
+                _warmupPhase = PhaseIdle;
+                RaiseStateChanged();
+                await RunSteadyLoopAsync(gen, ct);
+            }
+            catch (OperationCanceledException) { }
+        }, ct);
+    }
+
     private async Task RunSteadyLoopAsync(long gen, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && _running && !_paused && !_noNetwork && _prober.GetGeneration() == gen)
         {
-            int sec = Math.Max(2, _prefs.IntervalSec);
-            await Task.Delay(sec * 1000, ct);
+            int delayMs = _adaptiveFastMode ? 2500 : (Math.Max(2, _prefs.IntervalSec) * 1000);
+            await Task.Delay(delayMs, ct);
             if (ct.IsCancellationRequested || _paused || _noNetwork || _prober.GetGeneration() != gen) return;
             if (Interlocked.CompareExchange(ref _steadyInFlight, 1, 0) != 0) continue;
             try
@@ -542,6 +669,30 @@ public sealed class MonitorEngine : IDisposable
             if (_warmupPhase != PhaseCalculating)
             {
                 RaiseStateChanged();
+            }
+            if (_warmupPhase == PhaseIdle)
+            {
+                if (!IsProbeHealthy(res))
+                {
+                    _consecutiveFailures++;
+                    _consecutiveSuccesses = 0;
+                    if (_consecutiveFailures >= 3 || res.QualityScore == 0) _wasInOutage = true;
+                    _adaptiveFastMode = true;
+                }
+                else
+                {
+                    _consecutiveSuccesses++;
+                    if (_wasInOutage && _consecutiveSuccesses >= 2)
+                    {
+                        StartRecoveryBurst(4);
+                        return;
+                    }
+                    if (_consecutiveSuccesses >= 2)
+                    {
+                        _consecutiveFailures = 0;
+                        _adaptiveFastMode = false;
+                    }
+                }
             }
         }
         catch { }

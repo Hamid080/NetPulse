@@ -6,6 +6,14 @@ Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → 
 
 ---
 
+## [v3.0] — 2026-12-20
+
+### Manual QUIC Re-check, VPN Handshake Warmup & Adaptive Fast Mode
+- **Android, Windows & Linux**: Upgraded the QUIC indicator to display **QUIC open** / **QUIC blocked** / **QUIC …** states with a manual `↻` refresh button and automatic sync after diagnostics.
+- **Android & Windows**: Added VPN handshake warmup on transport switch and adaptive fast probing after consecutive failures or outages for faster recovery detection.
+
+---
+
 ## [v2.9] — 2026-12-19
 
 ### Cross-Platform QUIC Blocked Indicator & Help Guide
