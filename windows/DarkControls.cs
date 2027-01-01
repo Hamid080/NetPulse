@@ -32,13 +32,15 @@ public class RoundedCard : Panel
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(0.5f, 0.5f, Math.Max(1, Width - 1.5f), Math.Max(1, Height - 1.5f));
-        using var path = BuildRoundedPath(rect, CornerRadius);
+        float s = Math.Max(0.75f, (DeviceDpi > 0 ? DeviceDpi : 96) / 96f);
+        float bw = BorderWidth > 0 ? Math.Max(1f, BorderWidth * s) : 0f;
+        var rect = new RectangleF(bw * 0.5f, bw * 0.5f, Math.Max(1, Width - bw - 0.5f), Math.Max(1, Height - bw - 0.5f));
+        using var path = BuildRoundedPath(rect, CornerRadius * s);
         using var fill = new SolidBrush(FillColor);
         g.FillPath(fill, path);
-        if (BorderWidth > 0 && BorderColor.A > 0)
+        if (bw > 0 && BorderColor.A > 0)
         {
-            using var pen = new Pen(BorderColor, BorderWidth);
+            using var pen = new Pen(BorderColor, bw);
             g.DrawPath(pen, path);
         }
     }
@@ -114,25 +116,28 @@ public sealed class ModernButton : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(0.5f, 0.5f, Math.Max(1, Width - 1.5f), Math.Max(1, Height - 1.5f));
+        float s = Math.Max(0.75f, (DeviceDpi > 0 ? DeviceDpi : 96) / 96f);
+        float bw = Math.Max(1f, s);
+        var rect = new RectangleF(bw * 0.5f, bw * 0.5f, Math.Max(1, Width - bw - 0.5f), Math.Max(1, Height - bw - 0.5f));
         Color bgCol = !Enabled ? Color.FromArgb(0x14, 0x1C, 0x2B)
             : _pressed ? ControlPaint.Dark(FillColor, 0.08f)
             : _hover ? HoverColor : FillColor;
 
-        using var path = RoundedCard.BuildRoundedPath(rect, CornerRadius);
+        using var path = RoundedCard.BuildRoundedPath(rect, CornerRadius * s);
         using var fill = new SolidBrush(bgCol);
         g.FillPath(fill, path);
 
         if (BorderColor.A > 0)
         {
-            using var pen = new Pen(Enabled ? BorderColor : Color.FromArgb(0x1E, 0x29, 0x3B), 1f);
+            using var pen = new Pen(Enabled ? BorderColor : Color.FromArgb(0x1E, 0x29, 0x3B), bw);
             g.DrawPath(pen, path);
         }
 
         Color fg = Enabled ? ForeColor : Color.FromArgb(0x64, 0x74, 0x8B);
-        TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+        TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
         flags |= TextAlign == ContentAlignment.MiddleLeft ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
-        var textRect = new Rectangle(Padding.Left + 8, 0, Math.Max(1, Width - Padding.Horizontal - 16), Height);
+        int padH = (int)Math.Round(8 * s);
+        var textRect = new Rectangle(Padding.Left + padH, 0, Math.Max(1, Width - Padding.Horizontal - padH * 2), Height);
         TextRenderer.DrawText(g, Text, Font, textRect, fg, flags);
     }
 }

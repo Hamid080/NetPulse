@@ -50,6 +50,8 @@ public final class NetMonitorService extends Service {
     public static final String ACTION_RELOAD_CONFIG = "com.netpulse.monitor.ACTION_RELOAD_CONFIG";
     public static final String ACTION_UPDATE_ICON = "com.netpulse.monitor.ACTION_UPDATE_ICON";
     public static final String ACTION_RECORD_TOGGLE = "com.netpulse.monitor.ACTION_RECORD_TOGGLE";
+    public static final String ACTION_STOP_ALERT = "com.netpulse.monitor.ACTION_STOP_ALERT";
+    public static final String ACTION_TEST_ALERT = "com.netpulse.monitor.ACTION_TEST_ALERT";
 
     private static final String CHANNEL_ID = "netpulse_live_v1";
     private static final int NOTIF_ID = 1001;
@@ -58,6 +60,7 @@ public final class NetMonitorService extends Service {
     private ExecutorService probePool;
     private ScheduledFuture<?> speedTask;
     private ScheduledFuture<?> netRefreshTask;
+    private ScheduledFuture<?> outageWatchTask;
     private final List<ScheduledFuture<?>> probeSchedule = new ArrayList<>();
 
     private final NetworkProber prober = new NetworkProber();
@@ -116,6 +119,14 @@ public final class NetMonitorService extends Service {
     }
 
     public static void sendAction(Context ctx, String action) {
+        if (ACTION_STOP_ALERT.equals(action)) {
+            OutageAlertManager.stopAlertByUser(ctx);
+            return;
+        }
+        if (ACTION_TEST_ALERT.equals(action)) {
+            OutageAlertManager.triggerTestAlert(ctx);
+            return;
+        }
         Intent i = new Intent(ctx, NetMonitorService.class);
         i.setAction(action);
         try {
@@ -135,6 +146,7 @@ public final class NetMonitorService extends Service {
     public void onCreate() {
         super.onCreate();
         createChannel();
+        OutageAlertManager.ensureChannel(this);
         initPendingIntents();
         scheduler = Executors.newScheduledThreadPool(2);
         ThreadPoolExecutor pool = new ThreadPoolExecutor(
@@ -177,11 +189,24 @@ public final class NetMonitorService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : ACTION_START;
 
+        if (ACTION_STOP_ALERT.equals(action)) {
+            OutageAlertManager.stopAlertByUser(this);
+            stopOutageWatch();
+            return foregroundStarted ? START_STICKY : START_NOT_STICKY;
+        }
+
+        if (ACTION_TEST_ALERT.equals(action)) {
+            OutageAlertManager.triggerTestAlert(this);
+            return foregroundStarted ? START_STICKY : START_NOT_STICKY;
+        }
+
         if (ACTION_STOP.equals(action)) {
+            OutageAlertManager.reset(this);
             if (SessionRecorder.isRecording()) {
                 SessionRecorder.SessionLog saved = SessionRecorder.stopRecording(this);
                 LiveState.notifyRecordingChanged(false, saved);
             }
+            BaselineStore.flushIfDirty(this);
             Prefs.setRunning(this, false);
             LiveState.setStatus(false, false);
             NetPulseTileService.requestRefresh(this);
@@ -222,6 +247,8 @@ public final class NetMonitorService extends Service {
         if (ACTION_PAUSE_TOGGLE.equals(action)) {
             paused = !paused;
             if (paused) {
+                OutageAlertManager.reset(this);
+                stopOutageWatch();
                 cancelProbeSchedule();
                 stopSpeedLoop();
                 currentRxBps = 0L;
@@ -244,6 +271,9 @@ public final class NetMonitorService extends Service {
         }
 
         if (ACTION_PROBE_NOW.equals(action) || ACTION_RELOAD_CONFIG.equals(action)) {
+            if (ACTION_RELOAD_CONFIG.equals(action)) {
+                OutageAlertManager.onSettingsChanged(this);
+            }
             paused = false;
             Prefs.setRunning(this, true);
             LiveState.setStatus(true, false);
@@ -303,6 +333,9 @@ public final class NetMonitorService extends Service {
 
     @Override
     public void onDestroy() {
+        OutageAlertManager.reset(this);
+        stopOutageWatch();
+        BaselineStore.flushIfDirty(this);
         LiveState.setUiListenersChangedCallback(null);
         unregisterNetworkCallback();
         unregisterScreenReceiver();
@@ -402,6 +435,8 @@ public final class NetMonitorService extends Service {
 
     private synchronized void enterNoNetworkStandby() {
         noNetworkStandby = true;
+        OutageAlertManager.reset(this);
+        stopOutageWatch();
         cancelProbeSchedule();
         stopSpeedLoop();
         steadyProbeInFlight.set(false);
@@ -707,6 +742,8 @@ public final class NetMonitorService extends Service {
         adaptiveFastMode = false;
 
         final long gen = prober.resetWindow();
+        OutageAlertManager.reset(this);
+        stopOutageWatch();
         LiveState.resetMetricsKeepChart();
         LiveState.setWarmup(LiveState.PHASE_CALCULATING, 3);
         updateNotification(null, true);
@@ -800,6 +837,8 @@ public final class NetMonitorService extends Service {
         adaptiveFastMode = false;
 
         final long gen = prober.resetWindow();
+        OutageAlertManager.reset(this);
+        stopOutageWatch();
         LiveState.resetMetricsKeepChart();
         LiveState.setWarmup(LiveState.PHASE_CALCULATING, 3);
         updateNotification(null, true);
@@ -926,8 +965,19 @@ public final class NetMonitorService extends Service {
             String mode = Prefs.getMode(this);
             ProbeResult res = prober.probe(this, target, mode, currentRxBps, currentTxBps, fastBurst, gen, cachedTransport);
             if (res == null || paused || noNetworkStandby || prober.getGeneration() != gen) return;
+            if (LiveState.getWarmupPhase() == LiveState.PHASE_IDLE) {
+                String delta = BaselineStore.checkPassiveDelta(this, res);
+                if (delta != null && !delta.isEmpty()) {
+                    res = res.withBaselineDelta(delta);
+                }
+                BaselineStore.recordProbeSample(this, res);
+            }
             LiveState.pushProbe(res);
             SessionRecorder.recordSample(res);
+            boolean steadyPhase = LiveState.getWarmupPhase() == LiveState.PHASE_IDLE;
+            boolean connectedNet = hasActiveInternetNetwork();
+            OutageAlertManager.evaluate(this, res.qualityScore, !paused && LiveState.isRunning(), connectedNet, steadyPhase);
+            syncOutageWatch();
             if (LiveState.getWarmupPhase() != LiveState.PHASE_CALCULATING) {
                 updateNotification(res, false);
             }
@@ -969,7 +1019,35 @@ public final class NetMonitorService extends Service {
             netRefreshTask.cancel(false);
             netRefreshTask = null;
         }
+        stopOutageWatch();
         stopSpeedLoop();
+    }
+
+    private synchronized void syncOutageWatch() {
+        if (!OutageAlertManager.hasPendingOutage() || paused || noNetworkStandby || !LiveState.isRunning()) {
+            stopOutageWatch();
+            return;
+        }
+        if (outageWatchTask != null && !outageWatchTask.isCancelled()) return;
+        if (scheduler == null || scheduler.isShutdown()) return;
+        outageWatchTask = scheduler.scheduleAtFixedRate(() -> {
+            try {
+                boolean active = !paused && !noNetworkStandby && LiveState.isRunning();
+                boolean steady = LiveState.getWarmupPhase() == LiveState.PHASE_IDLE;
+                boolean connected = hasActiveInternetNetwork();
+                OutageAlertManager.tick(this, active, connected, steady);
+                if (!OutageAlertManager.hasPendingOutage()) {
+                    stopOutageWatch();
+                }
+            } catch (Throwable ignored) {}
+        }, 2L, 2L, TimeUnit.SECONDS);
+    }
+
+    private synchronized void stopOutageWatch() {
+        if (outageWatchTask != null) {
+            outageWatchTask.cancel(false);
+            outageWatchTask = null;
+        }
     }
 
     private void createChannel() {

@@ -10,6 +10,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -65,7 +68,62 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private TextView tvJitterVal;
     private TextView tvLossVal;
     private TextView tvTargetInfo;
+    private TextView tvBaselineDelta;
     private SparklineView sparklineView;
+
+    // v4.0 Verdict Banner & Dual Hero (Flow Score) views
+    private LinearLayout verdictBanner;
+    private TextView tvBannerTitle;
+    private TextView tvBannerSub;
+    private Button btnBannerAction;
+    private String bannerActionKey = "shaping";
+    private TextView tvFlowScore;
+    private TextView tvFlowLabel;
+    private TextView tvFlowMode;
+    private TextView tvFlowAge;
+    private TextView tvDiagFlowScore;
+    private TextView tvDiagFlowLabel;
+    private TextView tvDiagFlowMode;
+    private TextView tvDiagFlowAge;
+    private Button btnQuickBurst;
+    private Button btnQuickSite;
+    private Button btnQuickRec;
+    private LinearLayout toolsCard;
+    private boolean toolsExpanded = false;
+
+    // v4.0 Diagnostics additions
+    private boolean diagHideUrls = true;
+    private boolean verdictFa = false;
+    private Button btnDiagHideUrls;
+    private Button btnDiagExportMd;
+    private LinearLayout evidenceCard;
+    private TextView tvEvPrimary;
+    private TextView tvEvSecondary;
+    private TextView tvEvBullets;
+    private TextView tvEvHint;
+    private Button btnEvEn;
+    private Button btnEvFa;
+    private ShapingChartView shapingChartView;
+    private ShapingProbe.Result lastShapingResult;
+    private SiteProbe.Result lastSiteResult;
+    private MtuProbe.Result lastMtuResult;
+    private BufferbloatProbe.Result lastBufferbloatResult;
+    private DiagnosticEngine.DomesticVsIntlResult lastDomIntlResult;
+    private DiagnosticEngine.SpeedTestResult lastSpeedResult;
+    private String lastFlowContextKey = "";
+    private VpnCompareSession.DiffReport lastVpnDiff;
+    private EditText etSiteUrl;
+    private LinearLayout siteChipsContainer;
+    private Button btnVpnAbStep;
+    private Button btnVpnAbReset;
+    private TextView tvVpnAbHint;
+    private ConnectivityManager.NetworkCallback vpnFlipCallback;
+    private LinearLayout baselinesContainer;
+    private LinearLayout monitorBaselineSummary;
+    private TextView tvMonitorBaselineText;
+    private EditText etDomesticUrls;
+    private ScrollView mainScrollView;
+    private View diagEvidenceAnchor;
 
     // Speed burst & diagnostics views
     private TextView tvToolsHeader;
@@ -84,6 +142,16 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnNormalSpeedOff;
     private Button btnNormalScreen30s;
     private Button btnNormalScreenOff;
+    private Button btnNormOutageOn;
+    private Button btnNormOutageOff;
+    private Button btnNormOutageBuzz;
+    private Button btnNormOutageSound;
+    private Button btnNormOutageBoth;
+    private Button btnProOutageOn;
+    private Button btnProOutageOff;
+    private Button btnProOutageBuzz;
+    private Button btnProOutageSound;
+    private Button btnProOutageBoth;
     private LinearLayout proSettingsCard;
     private EditText etTarget;
     private LinearLayout presetsContainer;
@@ -165,8 +233,12 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        diagRedactIp = Prefs.isRedactIpDefault(this);
+        diagHideUrls = Prefs.isHideTestedUrls(this);
         buildUi();
         requestNotificationPermissionIfNeeded();
+        loadPersistedVpnAbState();
+        refreshFlowAndVerdictUi();
 
         if (!LiveState.isRunning()) {
             NetMonitorService.startService(this);
@@ -272,8 +344,12 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     protected void onStart() {
         super.onStart();
         LiveState.addListener(this);
+        registerVpnFlipCallback();
         updateRecorderUi();
         rebuildSavedLogs();
+        rebuildBaselinesUi();
+        loadPersistedVpnAbState();
+        refreshFlowAndVerdictUi();
         if (SessionRecorder.isRecording()) {
             recHandler.removeCallbacks(recTicker);
             recHandler.post(recTicker);
@@ -290,6 +366,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     @Override
     protected void onStop() {
+        unregisterVpnFlipCallback();
         recHandler.removeCallbacks(recTicker);
         LiveState.removeListener(this);
         super.onStop();
@@ -320,6 +397,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
+        mainScrollView = scroll;
         scroll.setBackgroundColor(0xFF0B0F17);
         scroll.setFillViewport(true);
 
@@ -403,12 +481,46 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         monitorTabContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(monitorTabContainer, lpMatchWrap(0, 0, 0, 0));
 
-        // 1b. MODE SWITCH BAR (Normal / Advanced)
+        // 1b. VERDICT BANNER (tap → jump to Diagnostics evidence)
+        verdictBanner = new LinearLayout(this);
+        verdictBanner.setOrientation(LinearLayout.HORIZONTAL);
+        verdictBanner.setGravity(Gravity.CENTER_VERTICAL);
+        verdictBanner.setPadding(dp(12), dp(9), dp(10), dp(9));
+        verdictBanner.setBackground(makeRoundedBg(0xFF131B2E, 0xFF334155, dp(12)));
+        verdictBanner.setOnClickListener(v -> jumpToDiagnosticsEvidence());
+        monitorTabContainer.addView(verdictBanner, lpMatchWrap(0, 0, 0, dp(10)));
+
+        LinearLayout vbCol = new LinearLayout(this);
+        vbCol.setOrientation(LinearLayout.VERTICAL);
+        verdictBanner.addView(vbCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        tvBannerTitle = makeText("Inconclusive · Low confidence", 12.5f, 0xFF38BDF8, true);
+        vbCol.addView(tvBannerTitle);
+
+        tvBannerSub = makeText("Run Bottleneck Check to measure real flow & shaping", 11, 0xFF94A3B8, false);
+        vbCol.addView(tvBannerSub, lpMatchWrap(0, dp(1), 0, 0));
+
+        btnBannerAction = makePillButton("Run Check", 0xFF1E293B, 0xFF38BDF8);
+        btnBannerAction.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        btnBannerAction.setPadding(dp(10), dp(5), dp(10), dp(5));
+        btnBannerAction.setOnClickListener(v -> {
+            switchMainTab(true);
+            if ("vpn_ab".equals(bannerActionKey)) {
+                runVpnAbAction();
+            } else if ("site".equals(bannerActionKey)) {
+                if (etSiteUrl != null) etSiteUrl.requestFocus();
+            } else {
+                runSingleDiagnostic(bannerActionKey.isEmpty() ? "shaping" : bannerActionKey);
+            }
+        });
+        verdictBanner.addView(btnBannerAction, lpWrapWrap(dp(8), 0, 0, 0));
+
+        // 1c. MODE SWITCH BAR (Normal / Advanced)
         LinearLayout modeBar = new LinearLayout(this);
         modeBar.setOrientation(LinearLayout.HORIZONTAL);
         modeBar.setPadding(dp(3), dp(3), dp(3), dp(3));
         modeBar.setBackground(makeRoundedBg(0xFF131B2E, 0xFF1E293B, dp(12)));
-        monitorTabContainer.addView(modeBar, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(modeBar, lpMatchWrap(0, 0, 0, dp(10)));
 
         btnAppNormal = makeChoiceButton("Normal");
         btnAppNormal.setOnClickListener(v -> setAppMode(Prefs.APP_MODE_NORMAL));
@@ -419,27 +531,96 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         modeBar.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
         modeBar.addView(btnAppPro, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 2. HERO QUALITY CARD
+        // 2. DUAL HERO QUALITY CARD (Link Health % | Flow Score %)
         LinearLayout hero = makeCard();
-        monitorTabContainer.addView(hero, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(hero, lpMatchWrap(0, 0, 0, dp(10)));
 
-        LinearLayout heroTop = new LinearLayout(this);
-        heroTop.setOrientation(LinearLayout.HORIZONTAL);
-        heroTop.setGravity(Gravity.CENTER_VERTICAL);
-        hero.addView(heroTop, lpMatchWrap(0, 0, 0, dp(10)));
+        LinearLayout dualRow = new LinearLayout(this);
+        dualRow.setOrientation(LinearLayout.HORIZONTAL);
+        hero.addView(dualRow, lpMatchWrap(0, 0, 0, dp(9)));
 
-        tvScore = makeText("--", 44, 0xFF38BDF8, true);
-        heroTop.addView(tvScore, lpWrapWrap(0, 0, dp(12), 0));
+        // Left Score: Link Health % (pure latency/jitter/loss)
+        LinearLayout linkBox = new LinearLayout(this);
+        linkBox.setOrientation(LinearLayout.VERTICAL);
+        linkBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        linkBox.setPadding(dp(10), dp(10), dp(10), dp(10));
+        linkBox.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(12)));
+        dualRow.addView(linkBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout gradeCol = new LinearLayout(this);
-        gradeCol.setOrientation(LinearLayout.VERTICAL);
-        heroTop.addView(gradeCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        linkBox.addView(makeText("LINK HEALTH", 10, 0xFF94A3B8, true));
+        tvScore = makeText("--", 36, 0xFF38BDF8, true);
+        linkBox.addView(tvScore, lpWrapWrap(0, dp(1), 0, dp(1)));
+        tvGrade = makeText("MEASURING", 12, 0xFFF8FAFC, true);
+        linkBox.addView(tvGrade);
+        tvNetStatus = makeText("Probing…", 10.5f, 0xFF94A3B8, false);
+        linkBox.addView(tvNetStatus);
 
-        tvGrade = makeText("MEASURING", 16, 0xFFF8FAFC, true);
-        gradeCol.addView(tvGrade);
+        dualRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
 
-        tvNetStatus = makeText("Probing real internet…", 12, 0xFF94A3B8, true);
-        gradeCol.addView(tvNetStatus);
+        // Right Score: Flow Score % (throughput/shaping/stalls/baseline)
+        LinearLayout flowBox = new LinearLayout(this);
+        flowBox.setOrientation(LinearLayout.VERTICAL);
+        flowBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        flowBox.setPadding(dp(10), dp(10), dp(10), dp(10));
+        flowBox.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(12)));
+        flowBox.setOnClickListener(v -> openFlowScoreDialog());
+        dualRow.addView(flowBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout flowHdrRow = new LinearLayout(this);
+        flowHdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        flowHdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        flowHdrRow.addView(makeText("FLOW SCORE", 10, 0xFF94A3B8, true));
+        tvFlowMode = makeText("UNTESTED", 8.5f, 0xFF94A3B8, true);
+        tvFlowMode.setPadding(dp(5), dp(1), dp(5), dp(1));
+        tvFlowMode.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(6)));
+        flowHdrRow.addView(tvFlowMode, lpWrapWrap(dp(5), 0, 0, 0));
+        flowBox.addView(flowHdrRow, lpWrapWrap(0, 0, 0, 0));
+
+        tvFlowScore = makeText("--", 36, 0xFF64748B, true);
+        flowBox.addView(tvFlowScore, lpWrapWrap(0, dp(1), 0, dp(1)));
+        tvFlowLabel = makeText("UNTESTED", 12, 0xFF94A3B8, true);
+        flowBox.addView(tvFlowLabel);
+        tvFlowAge = makeText("Tap for info", 10.5f, 0xFF38BDF8, false);
+        flowBox.addView(tvFlowAge);
+
+        // Compact 4-Metric Strip (TCP | RD | Jit | Loss)
+        LinearLayout stripRow = new LinearLayout(this);
+        stripRow.setOrientation(LinearLayout.HORIZONTAL);
+        hero.addView(stripRow, lpMatchWrap(0, 0, 0, dp(6)));
+
+        tvTcpVal = makeText("--", 14.5f, 0xFF38BDF8, true);
+        tvTcpSub = makeText("avg --", 9.5f, 0xFF64748B, false);
+        stripRow.addView(makeCompactMetricBox("TCP", tvTcpVal, tvTcpSub),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        stripRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+
+        tvRealVal = makeText("--", 14.5f, 0xFFF59E0B, true);
+        tvRealSub = makeText("avg --", 9.5f, 0xFF64748B, false);
+        stripRow.addView(makeCompactMetricBox("RD", tvRealVal, tvRealSub),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        stripRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+
+        tvJitterVal = makeText("--", 14.5f, 0xFFA78BFA, true);
+        stripRow.addView(makeCompactMetricBox("JIT", tvJitterVal, makeText("stab", 9.5f, 0xFF64748B, false)),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
+        stripRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+
+        tvLossVal = makeText("--", 14.5f, 0xFF4ADE80, true);
+        stripRow.addView(makeCompactMetricBox("LOSS", tvLossVal, makeText("20p", 9.5f, 0xFF64748B, false)),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
+
+        // Passive baseline delta one-liner
+        tvBaselineDelta = makeText("", 11, 0xFFFACC15, true);
+        tvBaselineDelta.setPadding(dp(8), dp(4), dp(8), dp(4));
+        tvBaselineDelta.setBackground(makeRoundedBg(0xFF422006, 0xFFFACC15, dp(8)));
+        tvBaselineDelta.setVisibility(View.GONE);
+        hero.addView(tvBaselineDelta, lpMatchWrap(0, dp(2), 0, dp(6)));
+
+        // Bottom Hero Status Strip: QUIC badge + live speed
+        LinearLayout statusStrip = new LinearLayout(this);
+        statusStrip.setOrientation(LinearLayout.HORIZONTAL);
+        statusStrip.setGravity(Gravity.CENTER_VERTICAL);
+        hero.addView(statusStrip, lpMatchWrap(0, dp(2), 0, dp(4)));
 
         quicBlockedRow = new LinearLayout(this);
         quicBlockedRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -469,49 +650,18 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         tvQuicHelp.setOnClickListener(v -> DiagnosticHelpDialog.show(this, "quic"));
         quicBlockedRow.addView(tvQuicHelp);
 
-        gradeCol.addView(quicBlockedRow, lpWrapWrap(0, dp(4), 0, 0));
+        statusStrip.addView(quicBlockedRow, lpWrapWrap(0, 0, dp(8), 0));
+        statusStrip.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        tvLiveSpeed = makeText("↓ 0\n↑ 0", 13, 0xFFCBD5E1, true);
-        tvLiveSpeed.setGravity(Gravity.END);
-        heroTop.addView(tvLiveSpeed);
+        tvLiveSpeed = makeText("↓ 0  ↑ 0", 11.5f, 0xFFCBD5E1, true);
+        statusStrip.addView(tvLiveSpeed);
 
-        // 2x2 Metric Grid
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        hero.addView(row1, lpMatchWrap(0, 0, 0, dp(8)));
-
-        tvTcpVal = makeText("-- ms", 20, 0xFF38BDF8, true);
-        tvTcpSub = makeText("avg --", 11, 0xFF64748B, false);
-        row1.addView(makeMetricBox("TCPing", tvTcpVal, tvTcpSub),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        row1.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
-
-        tvRealVal = makeText("-- ms", 20, 0xFFF59E0B, true);
-        tvRealSub = makeText("TLS + HTTP TTFB", 11, 0xFF64748B, false);
-        row1.addView(makeMetricBox("Real Delay", tvRealVal, tvRealSub),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        hero.addView(row2, lpMatchWrap(0, 0, 0, dp(8)));
-
-        tvJitterVal = makeText("-- ms", 20, 0xFFA78BFA, true);
-        row2.addView(makeMetricBox("Jitter", tvJitterVal, makeText("stability", 11, 0xFF64748B, false)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        row2.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
-
-        tvLossVal = makeText("-- %", 20, 0xFF4ADE80, true);
-        row2.addView(makeMetricBox("Probe Loss", tvLossVal, makeText("last 20 probes", 11, 0xFF64748B, false)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        tvTargetInfo = makeText("Target: " + Prefs.getTarget(this), 11, 0xFF94A3B8, false);
+        tvTargetInfo = makeText("Target: " + Prefs.getTarget(this), 10.5f, 0xFF94A3B8, false);
         hero.addView(tvTargetInfo);
 
-        // 3. LIVE GRAPH CARD
+        // 3. LIVE GRAPH CARD (5m sliding, unchanged)
         LinearLayout graphCard = makeCard();
-        monitorTabContainer.addView(graphCard, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(graphCard, lpMatchWrap(0, 0, 0, dp(10)));
 
         LinearLayout legendRow = new LinearLayout(this);
         legendRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -520,25 +670,57 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         legendRow.addView(makeText("Live Latency", 13, 0xFFE2E8F0, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        legendRow.addView(makeText("■ TCPing   ", 11, 0xFF38BDF8, true));
-        legendRow.addView(makeText("■ Real Delay   ", 11, 0xFFF59E0B, true));
-        legendRow.addView(makeText("● Loss", 11, 0xFFEF4444, true));
+        legendRow.addView(makeText("■ TCP   ", 10.5f, 0xFF38BDF8, true));
+        legendRow.addView(makeText("■ RD   ", 10.5f, 0xFFF59E0B, true));
+        legendRow.addView(makeText("● Loss", 10.5f, 0xFFEF4444, true));
 
         sparklineView = new SparklineView(this);
-        graphCard.addView(sparklineView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
+        graphCard.addView(sparklineView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112)));
 
-        // 4. SPEED BURST & IP TOOLS CARD (collapsible in Normal Mode)
-        LinearLayout toolsCard = makeCard();
-        monitorTabContainer.addView(toolsCard, lpMatchWrap(0, 0, 0, dp(12)));
+        // 3b. COMPACT QUICK ACTIONS (1 row: [Speed Burst ▾] [Test a Site] [● Rec])
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        monitorTabContainer.addView(quickRow, lpMatchWrap(0, 0, 0, dp(10)));
+
+        btnQuickBurst = makePillButton("Speed Burst ▸", 0xFF131B2E, 0xFF4ADE80);
+        btnQuickBurst.setPadding(dp(8), dp(9), dp(8), dp(9));
+        btnQuickBurst.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnQuickBurst.setOnClickListener(v -> {
+            toolsExpanded = !toolsExpanded;
+            if (toolsCard != null) toolsCard.setVisibility(toolsExpanded ? View.VISIBLE : View.GONE);
+            btnQuickBurst.setText(toolsExpanded ? "Speed Burst ▾" : "Speed Burst ▸");
+        });
+        quickRow.addView(btnQuickBurst, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        quickRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+
+        btnQuickSite = makePillButton("Test a Site", 0xFF131B2E, 0xFF38BDF8);
+        btnQuickSite.setPadding(dp(8), dp(9), dp(8), dp(9));
+        btnQuickSite.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnQuickSite.setOnClickListener(v -> {
+            switchMainTab(true);
+            if (etSiteUrl != null) {
+                etSiteUrl.post(() -> {
+                    etSiteUrl.requestFocus();
+                    scrollToView(etSiteUrl);
+                });
+            }
+        });
+        quickRow.addView(btnQuickSite, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        quickRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+
+        btnQuickRec = makePillButton("● Rec", 0xFF131B2E, 0xFFF87171);
+        btnQuickRec.setPadding(dp(8), dp(9), dp(8), dp(9));
+        btnQuickRec.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnQuickRec.setOnClickListener(v -> toggleSessionRecording());
+        quickRow.addView(btnQuickRec, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
+
+        // 4. SPEED BURST & IP TOOLS DRAWER (hidden until Quick Action tapped)
+        toolsCard = makeCard();
+        toolsCard.setVisibility(View.GONE);
+        monitorTabContainer.addView(toolsCard, lpMatchWrap(0, 0, 0, dp(10)));
 
         tvToolsHeader = makeText("Speed Burst & Exit IP", 13, 0xFFE2E8F0, true);
         tvToolsHeader.setPadding(0, dp(2), 0, dp(2));
-        tvToolsHeader.setOnClickListener(v -> {
-            if (!Prefs.isProMode(this)) {
-                toolsExpandedInNormal = !toolsExpandedInNormal;
-                refreshConfigButtons();
-            }
-        });
         toolsCard.addView(tvToolsHeader, lpMatchWrap(0, 0, 0, 0));
 
         toolsBody = new LinearLayout(this);
@@ -591,19 +773,28 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         tvDiagOutput.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
         toolsBody.addView(tvDiagOutput);
 
-        // 5a. NORMAL MODE SIMPLE SETTINGS CARD
+        // 5a. NORMAL MODE SIMPLE SETTINGS CARD (collapsed by default)
         normalSettingsCard = makeCard();
-        monitorTabContainer.addView(normalSettingsCard, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(normalSettingsCard, lpMatchWrap(0, 0, 0, dp(10)));
+        TextView normalSettingsHeader = makeText("Quick Settings ▸", 13.5f, 0xFF38BDF8, true);
+        normalSettingsHeader.setPadding(0, dp(2), 0, dp(2));
+        normalSettingsCard.addView(normalSettingsHeader, lpMatchWrap(0, 0, 0, 0));
+        LinearLayout normalSettingsBody = new LinearLayout(this);
+        normalSettingsBody.setOrientation(LinearLayout.VERTICAL);
+        normalSettingsBody.setVisibility(View.GONE);
+        normalSettingsCard.addView(normalSettingsBody, lpMatchWrap(0, dp(10), 0, 0));
+        normalSettingsHeader.setOnClickListener(v -> {
+            boolean exp = normalSettingsBody.getVisibility() != View.VISIBLE;
+            normalSettingsBody.setVisibility(exp ? View.VISIBLE : View.GONE);
+            normalSettingsHeader.setText(exp ? "Quick Settings ▾" : "Quick Settings ▸");
+        });
 
-        normalSettingsCard.addView(makeText("Quick Settings", 14, 0xFF38BDF8, true),
-                lpMatchWrap(0, 0, 0, dp(10)));
-
-        normalSettingsCard.addView(makeText("Show Speed in Notification (Total ↕)", 12, 0xFF94A3B8, true),
+        normalSettingsBody.addView(makeText("Show Speed in Notification (Total ↕)", 12, 0xFF94A3B8, true),
                 lpMatchWrap(0, 0, 0, dp(6)));
 
         LinearLayout normSpdRow = new LinearLayout(this);
         normSpdRow.setOrientation(LinearLayout.HORIZONTAL);
-        normalSettingsCard.addView(normSpdRow, lpMatchWrap(0, 0, 0, dp(12)));
+        normalSettingsBody.addView(normSpdRow, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnNormalSpeedOn = makeChoiceButton("On");
         btnNormalSpeedOn.setOnClickListener(v -> setNormalShowSpeed(true));
@@ -614,12 +805,12 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         normSpdRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         normSpdRow.addView(btnNormalSpeedOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        normalSettingsCard.addView(makeText("Screen-Off Probing", 13, 0xFFE2E8F0, true),
+        normalSettingsBody.addView(makeText("Screen-Off Probing", 13, 0xFFE2E8F0, true),
                 lpMatchWrap(0, 0, 0, dp(8)));
 
         LinearLayout normScreenRow = new LinearLayout(this);
         normScreenRow.setOrientation(LinearLayout.HORIZONTAL);
-        normalSettingsCard.addView(normScreenRow, lpMatchWrap(0, 0, 0, dp(12)));
+        normalSettingsBody.addView(normScreenRow, lpMatchWrap(0, 0, 0, dp(12)));
 
         btnNormalScreen30s = makeChoiceButton("30s (Save Battery)");
         btnNormalScreen30s.setOnClickListener(v -> {
@@ -636,18 +827,88 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         normScreenRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         normScreenRow.addView(btnNormalScreenOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Outage Alert (Normal Quick Settings)
+        normalSettingsBody.addView(makeText("Outage Alert (<5% for 30s)", 13, 0xFFE2E8F0, true),
+                lpMatchWrap(0, 0, 0, dp(6)));
+        normalSettingsBody.addView(makeText("Alerts only during active probing when connected (skips No Network / Airplane mode).", 10.5f, 0xFF94A3B8, false),
+                lpMatchWrap(0, 0, 0, dp(6)));
+
+        LinearLayout normOutageToggleRow = new LinearLayout(this);
+        normOutageToggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        normalSettingsBody.addView(normOutageToggleRow, lpMatchWrap(0, 0, 0, dp(6)));
+
+        btnNormOutageOn = makeChoiceButton("On");
+        btnNormOutageOn.setOnClickListener(v -> {
+            Prefs.setOutageAlertEnabled(this, true);
+            OutageAlertManager.onSettingsChanged(this);
+            refreshConfigButtons();
+        });
+        btnNormOutageOff = makeChoiceButton("Off");
+        btnNormOutageOff.setOnClickListener(v -> {
+            Prefs.setOutageAlertEnabled(this, false);
+            OutageAlertManager.onSettingsChanged(this);
+            refreshConfigButtons();
+        });
+        normOutageToggleRow.addView(btnNormOutageOn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        normOutageToggleRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        normOutageToggleRow.addView(btnNormOutageOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout normOutageModeRow = new LinearLayout(this);
+        normOutageModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        normalSettingsBody.addView(normOutageModeRow, lpMatchWrap(0, 0, 0, dp(6)));
+
+        btnNormOutageBuzz = makeChoiceButton("Buzz");
+        btnNormOutageBuzz.setOnClickListener(v -> {
+            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BUZZ);
+            refreshConfigButtons();
+        });
+        btnNormOutageSound = makeChoiceButton("Sound");
+        btnNormOutageSound.setOnClickListener(v -> {
+            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_SOUND);
+            refreshConfigButtons();
+        });
+        btnNormOutageBoth = makeChoiceButton("Both");
+        btnNormOutageBoth.setOnClickListener(v -> {
+            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BOTH);
+            refreshConfigButtons();
+        });
+        normOutageModeRow.addView(btnNormOutageBuzz, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        normOutageModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+        normOutageModeRow.addView(btnNormOutageSound, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        normOutageModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+        normOutageModeRow.addView(btnNormOutageBoth, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnNormTestAlert = makePillButton("🔔 Test Alert", 0xFF1E293B, 0xFFFACC15);
+        btnNormTestAlert.setOnClickListener(v -> {
+            OutageAlertManager.triggerTestAlert(this);
+            Toast.makeText(this, "Testing outage alert (" + Prefs.getOutageAlertMode(this) + ")…", Toast.LENGTH_SHORT).show();
+        });
+        normalSettingsBody.addView(btnNormTestAlert, lpMatchWrap(0, 0, 0, dp(12)));
+
         Button btnResetNormal = makePillButton("↺ Reset to Defaults", 0xFF1E293B, 0xFFF87171);
         btnResetNormal.setOnClickListener(v -> confirmResetDefaults());
-        normalSettingsCard.addView(btnResetNormal, lpMatchWrap(0, 0, 0, 0));
+        normalSettingsBody.addView(btnResetNormal, lpMatchWrap(0, 0, 0, 0));
 
-        // 5b. SESSION RECORDER & SAVED LOGS CARD (Advanced Mode — above Target IP/Domain)
+        // 5b. SESSION RECORDER & BASELINE SUMMARY (collapsed by default)
         sessionCard = makeCard();
-        monitorTabContainer.addView(sessionCard, lpMatchWrap(0, 0, 0, dp(12)));
+        monitorTabContainer.addView(sessionCard, lpMatchWrap(0, 0, 0, dp(10)));
+        TextView sessionHeader = makeText("Session Recorder & Baseline Summary ▸", 13.5f, 0xFF38BDF8, true);
+        sessionHeader.setPadding(0, dp(2), 0, dp(2));
+        sessionCard.addView(sessionHeader, lpMatchWrap(0, 0, 0, 0));
+        LinearLayout sessionBody = new LinearLayout(this);
+        sessionBody.setOrientation(LinearLayout.VERTICAL);
+        sessionBody.setVisibility(View.GONE);
+        sessionCard.addView(sessionBody, lpMatchWrap(0, dp(10), 0, 0));
+        sessionHeader.setOnClickListener(v -> {
+            boolean exp = sessionBody.getVisibility() != View.VISIBLE;
+            sessionBody.setVisibility(exp ? View.VISIBLE : View.GONE);
+            sessionHeader.setText(exp ? "Session Recorder & Baseline Summary ▾" : "Session Recorder & Baseline Summary ▸");
+        });
 
         LinearLayout recHead = new LinearLayout(this);
         recHead.setOrientation(LinearLayout.HORIZONTAL);
         recHead.setGravity(Gravity.CENTER_VERTICAL);
-        sessionCard.addView(recHead, lpMatchWrap(0, 0, 0, dp(8)));
+        sessionBody.addView(recHead, lpMatchWrap(0, 0, 0, dp(8)));
 
         recHead.addView(makeText("Session Recorder & Logs", 13, 0xFFE2E8F0, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -656,11 +917,19 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         btnRecordToggle = makePillButton("● Start Recording", 0xFF0284C7, 0xFFFFFFFF);
         btnRecordToggle.setOnClickListener(v -> toggleSessionRecording());
-        sessionCard.addView(btnRecordToggle, lpMatchWrap(0, 0, 0, dp(10)));
+        sessionBody.addView(btnRecordToggle, lpMatchWrap(0, 0, 0, dp(10)));
 
         savedLogsContainer = new LinearLayout(this);
         savedLogsContainer.setOrientation(LinearLayout.VERTICAL);
-        sessionCard.addView(savedLogsContainer, lpMatchWrap(0, 0, 0, 0));
+        sessionBody.addView(savedLogsContainer, lpMatchWrap(0, 0, 0, dp(8)));
+
+        monitorBaselineSummary = new LinearLayout(this);
+        monitorBaselineSummary.setOrientation(LinearLayout.VERTICAL);
+        monitorBaselineSummary.setPadding(dp(10), dp(8), dp(10), dp(8));
+        monitorBaselineSummary.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
+        tvMonitorBaselineText = makeText("Baselines collecting locally (0 extra bytes)…", 11, 0xFF94A3B8, false);
+        monitorBaselineSummary.addView(tvMonitorBaselineText);
+        sessionBody.addView(monitorBaselineSummary, lpMatchWrap(0, 0, 0, 0));
 
         // 5c. ADVANCED SETTINGS — GROUPED INTO 3 CLEAN CARDS
         LinearLayout proGroup = new LinearLayout(this);
@@ -933,20 +1202,110 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         proScreenRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         proScreenRow.addView(btnProScreenOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Outage Alert (Advanced Behavior & Battery)
+        behavCard.addView(makeText("Outage Alert (<5% for 30s)", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(4)));
+        behavCard.addView(makeText("Alarm stream works even on silent/vibrate. Skips No Network / Airplane mode.", 10.5f, 0xFF64748B, false),
+                lpMatchWrap(0, 0, 0, dp(6)));
+
+        LinearLayout proOutageToggleRow = new LinearLayout(this);
+        proOutageToggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        behavCard.addView(proOutageToggleRow, lpMatchWrap(0, 0, 0, dp(6)));
+
+        btnProOutageOn = makeChoiceButton("On");
+        btnProOutageOn.setOnClickListener(v -> {
+            Prefs.setOutageAlertEnabled(this, true);
+            OutageAlertManager.onSettingsChanged(this);
+            refreshConfigButtons();
+        });
+        btnProOutageOff = makeChoiceButton("Off");
+        btnProOutageOff.setOnClickListener(v -> {
+            Prefs.setOutageAlertEnabled(this, false);
+            OutageAlertManager.onSettingsChanged(this);
+            refreshConfigButtons();
+        });
+        proOutageToggleRow.addView(btnProOutageOn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proOutageToggleRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        proOutageToggleRow.addView(btnProOutageOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout proOutageModeRow = new LinearLayout(this);
+        proOutageModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        behavCard.addView(proOutageModeRow, lpMatchWrap(0, 0, 0, dp(6)));
+
+        btnProOutageBuzz = makeChoiceButton("Buzz");
+        btnProOutageBuzz.setOnClickListener(v -> {
+            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BUZZ);
+            refreshConfigButtons();
+        });
+        btnProOutageSound = makeChoiceButton("Sound");
+        btnProOutageSound.setOnClickListener(v -> {
+            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_SOUND);
+            refreshConfigButtons();
+        });
+        btnProOutageBoth = makeChoiceButton("Both");
+        btnProOutageBoth.setOnClickListener(v -> {
+            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BOTH);
+            refreshConfigButtons();
+        });
+        proOutageModeRow.addView(btnProOutageBuzz, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proOutageModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+        proOutageModeRow.addView(btnProOutageSound, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        proOutageModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+        proOutageModeRow.addView(btnProOutageBoth, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnProTestAlert = makePillButton("🔔 Test Alert", 0xFF1E293B, 0xFFFACC15);
+        btnProTestAlert.setOnClickListener(v -> {
+            OutageAlertManager.triggerTestAlert(this);
+            Toast.makeText(this, "Testing outage alert (" + Prefs.getOutageAlertMode(this) + ")…", Toast.LENGTH_SHORT).show();
+        });
+        behavCard.addView(btnProTestAlert, lpMatchWrap(0, 0, 0, dp(12)));
+
         Button btnResetPro = makePillButton("↺ Reset to Defaults", 0xFF1E293B, 0xFFF87171);
         btnResetPro.setOnClickListener(v -> confirmResetDefaults());
-        behavCard.addView(btnResetPro, lpMatchWrap(0, 0, 0, 0));
+        behavCard.addView(btnResetPro, lpMatchWrap(0, 0, 0, dp(12)));
+
+        // Editable Domestic IR Mirror / CDN URLs (for Domestic vs Intl DL)
+        behavCard.addView(makeText("Domestic IR Mirror URLs (one per line)", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(4)));
+        etDomesticUrls = new EditText(this);
+        etDomesticUrls.setTextColor(0xFFE2E8F0);
+        etDomesticUrls.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        etDomesticUrls.setTypeface(Typeface.MONOSPACE);
+        etDomesticUrls.setMinLines(3);
+        etDomesticUrls.setPadding(dp(8), dp(6), dp(8), dp(6));
+        etDomesticUrls.setBackground(makeRoundedBg(0xFF0F172A, 0xFF334155, dp(8)));
+        etDomesticUrls.setText(android.text.TextUtils.join("\n", Prefs.getDomesticDlUrls(this)));
+        behavCard.addView(etDomesticUrls, lpMatchWrap(0, 0, 0, dp(6)));
+
+        LinearLayout domBtnRow = new LinearLayout(this);
+        domBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        behavCard.addView(domBtnRow, lpMatchWrap(0, 0, 0, 0));
+
+        Button btnSaveDom = makePillButton("Save Mirrors", 0xFF0284C7, 0xFFFFFFFF);
+        btnSaveDom.setOnClickListener(v -> {
+            List<String> list = new ArrayList<>();
+            for (String line : etDomesticUrls.getText().toString().split("\n")) {
+                String t = line.trim();
+                if (!t.isEmpty()) list.add(t);
+            }
+            Prefs.setDomesticDlUrls(this, list);
+            etDomesticUrls.setText(android.text.TextUtils.join("\n", Prefs.getDomesticDlUrls(this)));
+            Toast.makeText(this, "Saved " + Prefs.getDomesticDlUrls(this).size() + " domestic mirror(s)", Toast.LENGTH_SHORT).show();
+        });
+        domBtnRow.addView(btnSaveDom, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        domBtnRow.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+        Button btnResetDom = makePillButton("Reset List", 0xFF1E293B, 0xFFCBD5E1);
+        btnResetDom.setOnClickListener(v -> {
+            Prefs.resetDomesticDlUrls(this);
+            etDomesticUrls.setText(android.text.TextUtils.join("\n", Prefs.getDomesticDlUrls(this)));
+            Toast.makeText(this, "Domestic mirrors reset to defaults", Toast.LENGTH_SHORT).show();
+        });
+        domBtnRow.addView(btnResetDom, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         refreshConfigButtons();
         updateRecorderUi();
         rebuildSavedLogs();
 
-        // 6. BACKGROUND & AUTOSTART CARD (at the end)
-        LinearLayout bgCard = makeCard();
-        monitorTabContainer.addView(bgCard, lpMatchWrap(0, 0, 0, dp(12)));
-
-        bgCard.addView(makeText("Background & Autostart (MIUI / Android)", 13, 0xFFE2E8F0, true),
-                lpMatchWrap(0, 0, 0, dp(8)));
+        // 6. BACKGROUND & AUTOSTART CARD (collapsed by default)
+        LinearLayout bgCard = makeCollapsibleCard(monitorTabContainer, "Background & Autostart (MIUI / Android)", 0xFF94A3B8, false);
 
         Button btnBattery = makePillButton("Allow Background / Disable Battery Optimization", 0xFF1E293B, 0xFFFACC15);
         btnBattery.setOnClickListener(v -> openBatteryOptimization());
@@ -1228,6 +1587,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         btnReset.setOnClickListener(v -> {
             dialog.dismiss();
             Prefs.resetToDefaults(this);
+            OutageAlertManager.onSettingsChanged(this);
             etTarget.setText(Prefs.getTarget(this));
             rebuildPresetChips();
             refreshConfigButtons();
@@ -1272,6 +1632,18 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
     private void updateRecorderUi() {
         if (btnRecordToggle == null || tvRecStatus == null) return;
+        if (btnQuickRec != null) {
+            if (SessionRecorder.isRecording()) {
+                long sec = Math.max(0L, (System.currentTimeMillis() - SessionRecorder.getStartTimeMs()) / 1000L);
+                btnQuickRec.setText("■ " + SessionRecorder.formatDuration(sec));
+                btnQuickRec.setTextColor(0xFFFFFFFF);
+                btnQuickRec.setBackground(makeRoundedBg(0xFFDC2626, 0xFFF87171, dp(20)));
+            } else {
+                btnQuickRec.setText("● Rec");
+                btnQuickRec.setTextColor(0xFFF87171);
+                btnQuickRec.setBackground(makeRoundedBg(0xFF131B2E, 0xFF334155, dp(20)));
+            }
+        }
         if (SessionRecorder.isRecording()) {
             long sec = Math.max(0L, (System.currentTimeMillis() - SessionRecorder.getStartTimeMs()) / 1000L);
             String dur = SessionRecorder.formatDuration(sec);
@@ -1627,12 +1999,13 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             sessionCard.setVisibility(isPro ? View.VISIBLE : View.GONE);
         }
 
-        if (isPro) {
+        if (toolsCard != null && toolsBody != null && tvToolsHeader != null) {
+            toolsCard.setVisibility(toolsExpanded ? View.VISIBLE : View.GONE);
             toolsBody.setVisibility(View.VISIBLE);
             tvToolsHeader.setText("Speed Burst & Exit IP");
-        } else {
-            toolsBody.setVisibility(toolsExpandedInNormal ? View.VISIBLE : View.GONE);
-            tvToolsHeader.setText(toolsExpandedInNormal ? "Speed Burst & Exit IP ▾" : "Speed Burst & Exit IP ▸");
+        }
+        if (btnQuickBurst != null) {
+            btnQuickBurst.setText(toolsExpanded ? "Speed Burst ▾" : "Speed Burst ▸");
         }
 
         boolean normSpd = Prefs.isSpeedEnabled(this);
@@ -1690,6 +2063,23 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         styleChoice(btnProScreen30s, Prefs.SCREEN_OFF_30S.equals(screenOffMode));
         styleChoice(btnProScreen60s, Prefs.SCREEN_OFF_60S.equals(screenOffMode));
         styleChoice(btnProScreenOff, Prefs.SCREEN_OFF_OFF.equals(screenOffMode));
+
+        boolean outageOn = Prefs.isOutageAlertEnabled(this);
+        String outageMode = Prefs.getOutageAlertMode(this);
+        if (btnNormOutageOn != null) {
+            styleChoice(btnNormOutageOn, outageOn);
+            styleChoice(btnNormOutageOff, !outageOn);
+            styleChoice(btnNormOutageBuzz, Prefs.OUTAGE_MODE_BUZZ.equals(outageMode));
+            styleChoice(btnNormOutageSound, Prefs.OUTAGE_MODE_SOUND.equals(outageMode));
+            styleChoice(btnNormOutageBoth, Prefs.OUTAGE_MODE_BOTH.equals(outageMode));
+        }
+        if (btnProOutageOn != null) {
+            styleChoice(btnProOutageOn, outageOn);
+            styleChoice(btnProOutageOff, !outageOn);
+            styleChoice(btnProOutageBuzz, Prefs.OUTAGE_MODE_BUZZ.equals(outageMode));
+            styleChoice(btnProOutageSound, Prefs.OUTAGE_MODE_SOUND.equals(outageMode));
+            styleChoice(btnProOutageBoth, Prefs.OUTAGE_MODE_BOTH.equals(outageMode));
+        }
 
         int burstMb = Prefs.getBurstMb(this);
         for (int i = 0; i < burstSizes.length; i++) {
@@ -1800,56 +2190,60 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
             if (latest != null) {
                 tvLiveSpeed.setText("↓ " + ProbeResult.formatSpeed(latest.rxBytesPerSec)
-                        + "\n↑ " + ProbeResult.formatSpeed(latest.txBytesPerSec));
+                        + "  ↑ " + ProbeResult.formatSpeed(latest.txBytesPerSec));
             }
 
             if (paused) {
                 sparklineView.setSamples(history);
-                tvLiveSpeed.setText("↓ 0\n↑ 0");
+                tvLiveSpeed.setText("↓ 0  ↑ 0");
                 tvTransport.setText(NetworkProber.detectTransport(this) + " • PAUSED");
                 tvScore.setText("⏸");
                 tvScore.setTextColor(0xFF94A3B8);
                 if (quicBlockedRow != null) quicBlockedRow.setVisibility(View.GONE);
+                if (tvBaselineDelta != null) tvBaselineDelta.setVisibility(View.GONE);
                 tvGrade.setText("PAUSED");
                 tvGrade.setTextColor(0xFF94A3B8);
                 tvNetStatus.setVisibility(View.VISIBLE);
-                tvNetStatus.setText("Tap RESUME to restart");
+                tvNetStatus.setText("Tap RESUME");
                 tvNetStatus.setTextColor(0xFF64748B);
-                tvTcpVal.setText("-- ms");
+                tvTcpVal.setText("--");
                 tvTcpVal.setTextColor(0xFF64748B);
                 tvTcpSub.setText("paused");
-                tvRealVal.setText("-- ms");
+                tvRealVal.setText("--");
                 tvRealVal.setTextColor(0xFF64748B);
                 tvRealSub.setText("paused");
-                tvJitterVal.setText("-- ms");
-                tvLossVal.setText("-- %");
+                tvJitterVal.setText("--");
+                tvLossVal.setText("--");
                 tvLossVal.setTextColor(0xFF64748B);
                 tvTargetInfo.setText("Target: " + Prefs.getTarget(this));
+                refreshFlowAndVerdictUi();
                 return;
             }
 
             if (LiveState.isNoNetwork()) {
                 sparklineView.setSamples(history);
-                tvLiveSpeed.setText("↓ 0\n↑ 0");
+                tvLiveSpeed.setText("↓ 0  ↑ 0");
                 tvTransport.setText("No Network • STANDBY");
                 tvScore.setText("OFF");
                 tvScore.setTextColor(0xFF64748B);
                 if (quicBlockedRow != null) quicBlockedRow.setVisibility(View.GONE);
+                if (tvBaselineDelta != null) tvBaselineDelta.setVisibility(View.GONE);
                 tvGrade.setText("NO INTERNET");
                 tvGrade.setTextColor(0xFF94A3B8);
                 tvNetStatus.setVisibility(View.VISIBLE);
-                tvNetStatus.setText("Waiting for Wi-Fi or mobile data…");
+                tvNetStatus.setText("Waiting…");
                 tvNetStatus.setTextColor(0xFF64748B);
-                tvTcpVal.setText("-- ms");
+                tvTcpVal.setText("--");
                 tvTcpVal.setTextColor(0xFF64748B);
-                tvTcpSub.setText("standby (0 battery)");
-                tvRealVal.setText("-- ms");
+                tvTcpSub.setText("standby");
+                tvRealVal.setText("--");
                 tvRealVal.setTextColor(0xFF64748B);
-                tvRealSub.setText("standby (0 battery)");
-                tvJitterVal.setText("-- ms");
-                tvLossVal.setText("-- %");
+                tvRealSub.setText("standby");
+                tvJitterVal.setText("--");
+                tvLossVal.setText("--");
                 tvLossVal.setTextColor(0xFF64748B);
                 tvTargetInfo.setText("Target: " + Prefs.getTarget(this));
+                refreshFlowAndVerdictUi();
                 return;
             }
 
@@ -1861,19 +2255,19 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 tvTransport.setText(NetworkProber.detectTransport(this) + " • CALCULATING");
                 tvScore.setText(Math.max(1, calcSec) + "s");
                 tvScore.setTextColor(0xFF38BDF8);
-                tvGrade.setText("CALCULATING " + Math.max(1, calcSec));
+                tvGrade.setText("CALC " + Math.max(1, calcSec));
                 tvGrade.setTextColor(0xFF38BDF8);
                 tvNetStatus.setVisibility(View.VISIBLE);
-                tvNetStatus.setText("Collecting 6 probes (2/sec)…");
+                tvNetStatus.setText("6 probes…");
                 tvNetStatus.setTextColor(0xFF94A3B8);
-                tvTcpVal.setText("-- ms");
+                tvTcpVal.setText("--");
                 tvTcpVal.setTextColor(0xFF64748B);
-                tvTcpSub.setText("calculating…");
-                tvRealVal.setText("-- ms");
+                tvTcpSub.setText("calc…");
+                tvRealVal.setText("--");
                 tvRealVal.setTextColor(0xFF64748B);
-                tvRealSub.setText("calculating…");
-                tvJitterVal.setText("-- ms");
-                tvLossVal.setText("-- %");
+                tvRealSub.setText("calc…");
+                tvJitterVal.setText("--");
+                tvLossVal.setText("--");
                 tvLossVal.setTextColor(0xFF64748B);
                 tvTargetInfo.setText("Target: " + Prefs.getTarget(this));
                 return;
@@ -1891,46 +2285,51 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             tvTransport.setText(latest.transportLabel + stateSuffix);
 
             int color = gradeColor(latest.qualityGrade);
-            tvScore.setText(String.valueOf(latest.qualityScore));
+            tvScore.setText(latest.qualityScore + "%");
             tvScore.setTextColor(color);
             tvGrade.setText(latest.qualityGrade);
             tvGrade.setTextColor(color);
 
-            // Keep only the upper grade label (EXCELLENT/GOOD/FAIR/POOR/OFFLINE); hide lower subtitle
-            // unless actively Normalising or DNS poisoned.
             if (phase == LiveState.PHASE_NORMALISING) {
                 tvNetStatus.setVisibility(View.VISIBLE);
                 tvNetStatus.setText("Normalising…");
                 tvNetStatus.setTextColor(0xFF94A3B8);
             } else if (latest.dnsPoisoned) {
                 tvNetStatus.setVisibility(View.VISIBLE);
-                tvNetStatus.setText("DNS Poisoned (" + latest.resolvedIp + ")");
+                tvNetStatus.setText("DNS Poisoned");
                 tvNetStatus.setTextColor(0xFFEF4444);
             } else {
-                tvNetStatus.setVisibility(View.GONE);
+                tvNetStatus.setVisibility(View.VISIBLE);
+                tvNetStatus.setText(latest.transportLabel);
+                tvNetStatus.setTextColor(0xFF64748B);
             }
 
-            tvTcpVal.setText(latest.tcpSuccess ? (latest.tcpMs + " ms") : "FAIL");
+            tvTcpVal.setText(latest.tcpSuccess ? (latest.tcpMs + "ms") : "FAIL");
             tvTcpVal.setTextColor(latest.tcpSuccess ? 0xFF38BDF8 : 0xFFEF4444);
-            tvTcpSub.setText(latest.avgTcpMs > 0
-                    ? ("avg " + latest.avgTcpMs + " / " + latest.minTcpMs + "–" + latest.maxTcpMs + "ms")
-                    : "no response");
+            tvTcpSub.setText(latest.avgTcpMs > 0 ? ("avg " + latest.avgTcpMs) : "no reply");
 
             if (!latest.realAttempted) {
                 tvRealVal.setText("OFF");
                 tvRealVal.setTextColor(0xFF64748B);
-                tvRealSub.setText("TCPing-only mode");
+                tvRealSub.setText("TCP only");
             } else {
-                tvRealVal.setText(latest.realSuccess ? (latest.realDelayMs + " ms") : "BLOCKED");
+                tvRealVal.setText(latest.realSuccess ? (latest.realDelayMs + "ms") : "BLK");
                 tvRealVal.setTextColor(latest.realSuccess ? 0xFFF59E0B : 0xFFEF4444);
-                String sub = latest.avgRealMs > 0 ? ("avg " + latest.avgRealMs + "ms") : "TLS/HTTP failed";
-                if (latest.httpStatus > 0) sub += " • HTTP " + latest.httpStatus;
-                tvRealSub.setText(sub);
+                tvRealSub.setText(latest.avgRealMs > 0 ? ("avg " + latest.avgRealMs) : "TLS fail");
             }
 
-            tvJitterVal.setText(latest.jitterMs + " ms");
-            tvLossVal.setText(latest.lossPercent + " %");
+            tvJitterVal.setText(latest.jitterMs + "ms");
+            tvLossVal.setText(latest.lossPercent + "%");
             tvLossVal.setTextColor(latest.lossPercent == 0 ? 0xFF4ADE80 : (latest.lossPercent < 20 ? 0xFFFACC15 : 0xFFEF4444));
+
+            if (tvBaselineDelta != null) {
+                if (latest.baselineDelta != null && !latest.baselineDelta.isEmpty()) {
+                    tvBaselineDelta.setText("Baseline: " + latest.baselineDelta);
+                    tvBaselineDelta.setVisibility(View.VISIBLE);
+                } else {
+                    tvBaselineDelta.setVisibility(View.GONE);
+                }
+            }
 
             StringBuilder info = new StringBuilder();
             info.append("Target: ").append(latest.targetDisplay);
@@ -1945,6 +2344,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             }
             tvTargetInfo.setText(info.toString());
             maybeCheckQuicStatus(latest.transportLabel, latest.qualityScore > 0);
+            refreshFlowAndVerdictUi();
         });
     }
 
@@ -1997,6 +2397,18 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         box.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(10)));
         box.addView(makeText(label, 11, 0xFF94A3B8, true));
         box.addView(val, lpWrapWrap(0, dp(2), 0, dp(1)));
+        box.addView(sub);
+        return box;
+    }
+
+    private LinearLayout makeCompactMetricBox(String label, TextView val, TextView sub) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(5), dp(6), dp(5), dp(6));
+        box.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(9)));
+        box.addView(makeText(label, 9.5f, 0xFF94A3B8, true));
+        box.addView(val, lpWrapWrap(0, dp(1), 0, dp(1)));
         box.addView(sub);
         return box;
     }
@@ -2100,71 +2512,206 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         LinearLayout hdrRow = new LinearLayout(this);
         hdrRow.setOrientation(LinearLayout.HORIZONTAL);
         hdrRow.setGravity(Gravity.CENTER_VERTICAL);
-        ctrlCard.addView(hdrRow, lpMatchWrap(0, 0, 0, dp(4)));
+        ctrlCard.addView(hdrRow, lpMatchWrap(0, 0, 0, dp(6)));
 
-        hdrRow.addView(makeText("Network Diagnostics Suite", 15.5f, 0xFFF8FAFC, true),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        Button btnHelpAll = makePillButton("? Guide", 0xFF1E293B, 0xFF38BDF8);
-        btnHelpAll.setPadding(dp(10), dp(5), dp(10), dp(5));
-        btnHelpAll.setOnClickListener(v -> DiagnosticHelpDialog.show(this, null));
-        hdrRow.addView(btnHelpAll);
-
-        ctrlCard.addView(makeText("On-demand Iran & censorship checkup. Tap ? on any card for full EN / فارسی guide.", 11.5f, 0xFF94A3B8, false),
-                lpMatchWrap(0, 0, 0, dp(10)));
-
-        LinearLayout actionRow1 = new LinearLayout(this);
-        actionRow1.setOrientation(LinearLayout.HORIZONTAL);
-        ctrlCard.addView(actionRow1, lpMatchWrap(0, 0, 0, dp(6)));
-
-        btnDiagRunAll = makePillButton("▶ Run Full Checkup", 0xFF0284C7, 0xFFFFFFFF);
+        btnDiagRunAll = makePillButton("▶ Full Bottleneck Check (~15–25 MB)", 0xFF0284C7, 0xFFFFFFFF);
+        btnDiagRunAll.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         btnDiagRunAll.setOnClickListener(v -> runAllDiagnostics());
-        actionRow1.addView(btnDiagRunAll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
-        actionRow1.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        hdrRow.addView(btnDiagRunAll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdrRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
 
-        btnDiagStop = makePillButton("■ Stop", 0xFF7F1D1D, 0xFFFCA5A5);
+        btnDiagStop = makePillButton("■", 0xFF7F1D1D, 0xFFFCA5A5);
         btnDiagStop.setEnabled(false);
         btnDiagStop.setAlpha(0.45f);
+        btnDiagStop.setPadding(dp(11), dp(8), dp(11), dp(8));
         btnDiagStop.setOnClickListener(v -> {
             diagCancel.set(true);
             if (tvDiagSuiteStatus != null) tvDiagSuiteStatus.setText("Stopping current test…");
         });
-        actionRow1.addView(btnDiagStop, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdrRow.addView(btnDiagStop, lpWrapWrap(0, 0, dp(5), 0));
 
-        LinearLayout actionRow2 = new LinearLayout(this);
-        actionRow2.setOrientation(LinearLayout.HORIZONTAL);
-        ctrlCard.addView(actionRow2, lpMatchWrap(0, 0, 0, dp(8)));
+        Button btnHelpAll = makePillButton("?", 0xFF1E293B, 0xFF38BDF8);
+        btnHelpAll.setPadding(dp(11), dp(8), dp(11), dp(8));
+        btnHelpAll.setOnClickListener(v -> DiagnosticHelpDialog.show(this, "verdict"));
+        hdrRow.addView(btnHelpAll);
 
-        btnDiagRedact = makePillButton("Redact IP: ON", 0xFF1E293B, 0xFF4ADE80);
+        // Privacy & Export Row (Redact IP: ON | Hide URLs: ON | HTML | MD)
+        LinearLayout privacyRow = new LinearLayout(this);
+        privacyRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlCard.addView(privacyRow, lpMatchWrap(0, 0, 0, dp(6)));
+
+        btnDiagRedact = makePillButton(diagRedactIp ? "Redact IP: ON" : "Redact IP: OFF", 0xFF1E293B,
+                diagRedactIp ? 0xFF4ADE80 : 0xFFFACC15);
+        btnDiagRedact.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        btnDiagRedact.setPadding(dp(6), dp(6), dp(6), dp(6));
         btnDiagRedact.setOnClickListener(v -> {
             diagRedactIp = !diagRedactIp;
+            Prefs.setRedactIpDefault(this, diagRedactIp);
             btnDiagRedact.setText(diagRedactIp ? "Redact IP: ON" : "Redact IP: OFF");
             btnDiagRedact.setTextColor(diagRedactIp ? 0xFF4ADE80 : 0xFFFACC15);
         });
-        actionRow2.addView(btnDiagRedact, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        actionRow2.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+        privacyRow.addView(btnDiagRedact, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        privacyRow.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
 
-        btnDiagExportHtml = makePillButton("Export HTML", 0xFF1E293B, 0xFF38BDF8);
-        btnDiagExportHtml.setOnClickListener(v -> exportDiagnosticsHtml());
-        actionRow2.addView(btnDiagExportHtml, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnDiagHideUrls = makePillButton(diagHideUrls ? "Hide URLs: ON" : "Hide URLs: OFF", 0xFF1E293B,
+                diagHideUrls ? 0xFF4ADE80 : 0xFFFACC15);
+        btnDiagHideUrls.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        btnDiagHideUrls.setPadding(dp(6), dp(6), dp(6), dp(6));
+        btnDiagHideUrls.setOnClickListener(v -> {
+            diagHideUrls = !diagHideUrls;
+            Prefs.setHideTestedUrls(this, diagHideUrls);
+            btnDiagHideUrls.setText(diagHideUrls ? "Hide URLs: ON" : "Hide URLs: OFF");
+            btnDiagHideUrls.setTextColor(diagHideUrls ? 0xFF4ADE80 : 0xFFFACC15);
+            refreshFlowAndVerdictUi();
+        });
+        privacyRow.addView(btnDiagHideUrls, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f));
+        privacyRow.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
 
-        tvDiagSuiteStatus = makeText("Ready — zero background battery impact until you run a test.", 11.5f, 0xFF94A3B8, false);
+        btnDiagExportHtml = makePillButton("HTML", 0xFF1E293B, 0xFF38BDF8);
+        btnDiagExportHtml.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        btnDiagExportHtml.setPadding(dp(6), dp(6), dp(6), dp(6));
+        btnDiagExportHtml.setOnClickListener(v -> exportDiagnosticsReport(false));
+        privacyRow.addView(btnDiagExportHtml, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f));
+        privacyRow.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
+
+        btnDiagExportMd = makePillButton("MD", 0xFF1E293B, 0xFF38BDF8);
+        btnDiagExportMd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        btnDiagExportMd.setPadding(dp(6), dp(6), dp(6), dp(6));
+        btnDiagExportMd.setOnClickListener(v -> exportDiagnosticsReport(true));
+        privacyRow.addView(btnDiagExportMd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f));
+
+        tvDiagSuiteStatus = makeText("On-demand lab — zero extra background data. 100% local.", 11, 0xFF94A3B8, false);
         ctrlCard.addView(tvDiagSuiteStatus);
 
-        // 5 Diagnostic Module Cards
-        addDiagModuleCard(parent, "attribution", "1. 3-Way Fault Attribution",
+        // Synced Flow Score Summary Card (tap to open full EN/FA breakdown)
+        LinearLayout diagFlowCard = makeCard();
+        diagFlowCard.setBackground(makeRoundedBg(0xFF0F172A, 0xFF38BDF8, dp(12)));
+        diagFlowCard.setOnClickListener(v -> openFlowScoreDialog());
+        parent.addView(diagFlowCard, lpMatchWrap(0, 0, 0, dp(10)));
+
+        LinearLayout dfRow = new LinearLayout(this);
+        dfRow.setOrientation(LinearLayout.HORIZONTAL);
+        dfRow.setGravity(Gravity.CENTER_VERTICAL);
+        diagFlowCard.addView(dfRow, lpMatchWrap(0, 0, 0, 0));
+
+        tvDiagFlowScore = makeText("--", 26, 0xFF64748B, true);
+        dfRow.addView(tvDiagFlowScore, lpWrapWrap(0, 0, dp(10), 0));
+
+        LinearLayout dfMeta = new LinearLayout(this);
+        dfMeta.setOrientation(LinearLayout.VERTICAL);
+        dfRow.addView(dfMeta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout dfTopLine = new LinearLayout(this);
+        dfTopLine.setOrientation(LinearLayout.HORIZONTAL);
+        dfTopLine.setGravity(Gravity.CENTER_VERTICAL);
+        dfTopLine.addView(makeText("FLOW SCORE", 10.5f, 0xFF94A3B8, true));
+        tvDiagFlowMode = makeText("UNTESTED", 8.8f, 0xFF94A3B8, true);
+        tvDiagFlowMode.setPadding(dp(6), dp(1), dp(6), dp(1));
+        tvDiagFlowMode.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(6)));
+        dfTopLine.addView(tvDiagFlowMode, lpWrapWrap(dp(6), 0, 0, 0));
+        tvDiagFlowLabel = makeText("UNTESTED", 10.5f, 0xFF94A3B8, true);
+        dfTopLine.addView(tvDiagFlowLabel, lpWrapWrap(dp(6), 0, 0, 0));
+        dfMeta.addView(dfTopLine);
+
+        tvDiagFlowAge = makeText("Tap for full breakdown & EN/فارسی guide", 10.5f, 0xFF38BDF8, false);
+        dfMeta.addView(tvDiagFlowAge, lpWrapWrap(0, dp(2), 0, 0));
+
+        dfRow.addView(makeText("›", 20, 0xFF64748B, true));
+
+        // Evidence Summary Card
+        evidenceCard = makeCard();
+        diagEvidenceAnchor = evidenceCard;
+        evidenceCard.setBackground(makeRoundedBg(0xFF131B2E, 0xFF38BDF8, dp(14)));
+        parent.addView(evidenceCard, lpMatchWrap(0, 0, 0, dp(12)));
+
+        LinearLayout evTop = new LinearLayout(this);
+        evTop.setOrientation(LinearLayout.HORIZONTAL);
+        evTop.setGravity(Gravity.CENTER_VERTICAL);
+        evidenceCard.addView(evTop, lpMatchWrap(0, 0, 0, dp(4)));
+
+        tvEvPrimary = makeText("Primary: Inconclusive (LOW)", 13.5f, 0xFF38BDF8, true);
+        evTop.addView(tvEvPrimary, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnEvEn = makePillButton("EN", 0xFF0284C7, 0xFFFFFFFF);
+        btnEvEn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        btnEvEn.setPadding(dp(8), dp(3), dp(8), dp(3));
+        btnEvEn.setOnClickListener(v -> { verdictFa = false; refreshFlowAndVerdictUi(); });
+        evTop.addView(btnEvEn, lpWrapWrap(0, 0, dp(4), 0));
+
+        btnEvFa = makePillButton("FA", 0xFF1E293B, 0xFF94A3B8);
+        btnEvFa.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        btnEvFa.setPadding(dp(8), dp(3), dp(8), dp(3));
+        btnEvFa.setOnClickListener(v -> { verdictFa = true; refreshFlowAndVerdictUi(); });
+        evTop.addView(btnEvFa);
+
+        tvEvSecondary = makeText("", 11.5f, 0xFFFACC15, true);
+        tvEvSecondary.setVisibility(View.GONE);
+        evidenceCard.addView(tvEvSecondary, lpMatchWrap(0, 0, 0, dp(4)));
+
+        tvEvBullets = makeText("• Run Bottleneck Check to gather throughput & shaping proof.", 11.5f, 0xFFE2E8F0, false);
+        tvEvBullets.setLineSpacing(dp(2), 1f);
+        evidenceCard.addView(tvEvBullets, lpMatchWrap(0, 0, 0, dp(6)));
+
+        tvEvHint = makeText("Hint: Tiny latency pings cannot detect shaping caps or slow CDNs.", 11.5f, 0xFF94A3B8, false);
+        tvEvHint.setLineSpacing(dp(2), 1f);
+        tvEvHint.setPadding(dp(9), dp(6), dp(9), dp(6));
+        tvEvHint.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
+        evidenceCard.addView(tvEvHint);
+
+        // SECTION: NEW BOTTLENECK MODULES
+        parent.addView(makeText("BOTTLENECK MODULES", 11, 0xFF38BDF8, true), lpMatchWrap(dp(4), dp(2), 0, dp(6)));
+
+        // 1. VPN A/B Compare (custom stateful 2-step card)
+        addVpnAbCard(parent);
+
+        // 2. Shaping / Plateau Curve (embeds ShapingChartView inline)
+        LinearLayout shCard = addDiagModuleCard(parent, "shaping", "2. Shaping / Plateau Curve (10s)", "~4–8 MB",
+                "Plots 250ms throughput bars to spot token-bucket burst → flat cap.");
+        shapingChartView = new ShapingChartView(this);
+        shCard.addView(shapingChartView, lpMatchWrap(0, 0, 0, dp(6)));
+        shapingChartView.getLayoutParams().height = dp(95);
+
+        // 3. Real-Site / CDN Probe (custom URL input + saved chips)
+        addSiteProbeCard(parent);
+
+        // 4. Domestic vs Intl DL
+        addDiagModuleCard(parent, "dom_intl", "4. Domestic vs Intl DL", "~6 MB",
+                "IR mirror vs Cloudflare, OVH, Debian/Fastly + Google RTT & CV.");
+
+        // 5. MTU & Frag Check
+        addDiagModuleCard(parent, "mtu", "5. MTU & Fragmentation Check", "<0.3 MB",
+                "HTTPS payload stair-step + best-effort UDP sweep (non-root).");
+
+        // 6. Loaded-RTT / Bufferbloat
+        addDiagModuleCard(parent, "bufferbloat", "6. Loaded-RTT / Bufferbloat", "~2–8 MB",
+                "Idle RTT vs RTT during IR & intl DL (respects VPN guardrail).");
+
+        // SECTION: EXISTING MODULES (kept & upgraded)
+        parent.addView(makeText("CORE DIAGNOSTICS", 11, 0xFF94A3B8, true), lpMatchWrap(dp(4), dp(6), 0, dp(6)));
+
+        addDiagModuleCard(parent, "attribution", "7. 3-Way Fault Attribution", "<0.1 MB",
                 "Separates Wi-Fi/Router vs Domestic IR vs International issues.");
-        addDiagModuleCard(parent, "dns", "2. DNS & Encrypted DNS Lab",
+        addDiagModuleCard(parent, "dns", "8. DNS & Encrypted DNS Lab", "<0.1 MB",
                 "Checks DNS poisoning, SafeSearch hijack & open DoH / DoT servers.");
-        addDiagModuleCard(parent, "dpi", "3. DPI & Mid-Stream Stall (512 KB)",
-                "Detects TLS/SNI resets and downloads freezing mid-way (GitHub/Fastly).");
-        addDiagModuleCard(parent, "vpn", "4. VPN & UDP/QUIC Readiness",
+        addDiagModuleCard(parent, "dpi", "9. DPI & Mid-Stream Stall (512 KB)", "~1.5 MB",
+                "Detects TLS/SNI resets and downloads freezing mid-way.");
+        addDiagModuleCard(parent, "vpn", "10. VPN & UDP/QUIC Readiness", "<0.1 MB",
                 "Checks UDP/QUIC 443, DoQ 853, sequential TCP ports & Exit IP.");
-        addDiagModuleCard(parent, "speed", "5. Smart Speedtest (1 vs 4 Stream)",
-                "Compares 1-stream vs 4-stream download to detect per-connection throttling.");
+        addDiagModuleCard(parent, "speed", "11. Smart Speedtest (1 vs 4 Stream)", "~6–11 MB",
+                "TTFB-fixed active throughput comparing 1-stream vs 4-stream.");
+
+        // SECTION: LOCAL BASELINES (collapsible)
+        LinearLayout baseBody = makeCollapsibleCard(parent, "Local Baselines (100% local)", 0xFF38BDF8, false);
+        baselinesContainer = new LinearLayout(this);
+        baselinesContainer.setOrientation(LinearLayout.VERTICAL);
+        baseBody.addView(baselinesContainer, lpMatchWrap(0, 0, 0, dp(8)));
+
+        Button btnClearAllLocal = makePillButton("Clear All Local Data (Baselines, Sites, A/B)", 0xFF7F1D1D, 0xFFFCA5A5);
+        btnClearAllLocal.setOnClickListener(v -> confirmClearAllLocalData());
+        baseBody.addView(btnClearAllLocal, lpMatchWrap(0, 0, 0, 0));
     }
 
-    private void addDiagModuleCard(LinearLayout parent, String key, String title, String subtitle) {
+    private void addVpnAbCard(LinearLayout parent) {
         LinearLayout card = makeCard();
         parent.addView(card, lpMatchWrap(0, 0, 0, dp(10)));
 
@@ -2173,38 +2720,202 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         top.setGravity(Gravity.CENTER_VERTICAL);
         card.addView(top, lpMatchWrap(0, 0, 0, dp(4)));
 
-        top.addView(makeText(title, 14, 0xFFF8FAFC, true),
+        top.addView(makeText("1. VPN A/B Compare", 13.5f, 0xFFF8FAFC, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView badge = makeText("IDLE", 10, 0xFF94A3B8, true);
-        badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        TextView cost = makeText("~6–10 MB", 9.5f, 0xFF94A3B8, true);
+        cost.setPadding(dp(6), dp(2), dp(6), dp(2));
+        cost.setBackground(makeRoundedBg(0xFF0F172A, 0xFF334155, dp(6)));
+        top.addView(cost, lpWrapWrap(0, 0, dp(5), 0));
+
+        TextView badge = makeText("IDLE", 9.5f, 0xFF94A3B8, true);
+        badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        badge.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(8)));
+        top.addView(badge, lpWrapWrap(0, 0, dp(5), 0));
+        diagBadges.put("vpn_ab", badge);
+
+        Button btnHelp = makePillButton("?", 0xFF1E293B, 0xFF38BDF8);
+        btnHelp.setPadding(dp(8), dp(4), dp(8), dp(4));
+        btnHelp.setOnClickListener(v -> DiagnosticHelpDialog.show(this, "vpn_ab"));
+        top.addView(btnHelp);
+
+        tvVpnAbHint = makeText("Snapshot Step A, toggle VPN ON/OFF, then run Step B (survives app switch).",
+                11.5f, 0xFF94A3B8, false);
+        card.addView(tvVpnAbHint, lpMatchWrap(0, 0, 0, dp(6)));
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        card.addView(btnRow, lpMatchWrap(0, 0, 0, dp(6)));
+
+        btnVpnAbStep = makePillButton("Start Step A", 0xFF0284C7, 0xFFFFFFFF);
+        btnVpnAbStep.setOnClickListener(v -> runVpnAbAction());
+        btnRow.addView(btnVpnAbStep, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f));
+        btnRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+
+        btnVpnAbReset = makePillButton("Reset", 0xFF1E293B, 0xFFCBD5E1);
+        btnVpnAbReset.setOnClickListener(v -> {
+            VpnCompareSession.clear(this);
+            lastVpnDiff = null;
+            synchronized (diagLastResults) { diagLastResults.remove("vpn_ab"); }
+            loadPersistedVpnAbState();
+            refreshFlowAndVerdictUi();
+        });
+        btnRow.addView(btnVpnAbReset, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f));
+
+        TextView tvHl = makeText("No A/B comparison yet.", 12f, 0xFFCBD5E1, true);
+        card.addView(tvHl, lpMatchWrap(0, 0, 0, dp(4)));
+        diagHeadlines.put("vpn_ab", tvHl);
+
+        TextView tvDet = makeText("", 10.5f, 0xFFE2E8F0, false);
+        tvDet.setTypeface(Typeface.MONOSPACE);
+        tvDet.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tvDet.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
+        tvDet.setVisibility(View.GONE);
+        card.addView(tvDet);
+        diagDetails.put("vpn_ab", tvDet);
+    }
+
+    private void addSiteProbeCard(LinearLayout parent) {
+        LinearLayout card = makeCard();
+        parent.addView(card, lpMatchWrap(0, 0, 0, dp(10)));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(top, lpMatchWrap(0, 0, 0, dp(4)));
+
+        top.addView(makeText("3. Real-Site / CDN Probe", 13.5f, 0xFFF8FAFC, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView cost = makeText("~1–2 MB", 9.5f, 0xFF94A3B8, true);
+        cost.setPadding(dp(6), dp(2), dp(6), dp(2));
+        cost.setBackground(makeRoundedBg(0xFF0F172A, 0xFF334155, dp(6)));
+        top.addView(cost, lpWrapWrap(0, 0, dp(5), 0));
+
+        TextView badge = makeText("IDLE", 9.5f, 0xFF94A3B8, true);
+        badge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        badge.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(8)));
+        top.addView(badge, lpWrapWrap(0, 0, dp(5), 0));
+        diagBadges.put("site", badge);
+
+        Button btnHelp = makePillButton("?", 0xFF1E293B, 0xFF38BDF8);
+        btnHelp.setPadding(dp(8), dp(4), dp(8), dp(4));
+        btnHelp.setOnClickListener(v -> DiagnosticHelpDialog.show(this, "site"));
+        top.addView(btnHelp);
+
+        card.addView(makeText("Tests domain/image CDN vs Cloudflare (512 KB + 4× parallel burst).",
+                11.5f, 0xFF94A3B8, false), lpMatchWrap(0, 0, 0, dp(6)));
+
+        LinearLayout inRow = new LinearLayout(this);
+        inRow.setOrientation(LinearLayout.HORIZONTAL);
+        inRow.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(inRow, lpMatchWrap(0, 0, 0, dp(6)));
+
+        etSiteUrl = new EditText(this);
+        etSiteUrl.setText(Prefs.getLastSiteUrl(this));
+        etSiteUrl.setHint("e.g. mangadex.org or slow image URL");
+        etSiteUrl.setTextColor(0xFFF8FAFC);
+        etSiteUrl.setHintTextColor(0xFF64748B);
+        etSiteUrl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        etSiteUrl.setSingleLine(true);
+        etSiteUrl.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        etSiteUrl.setPadding(dp(10), dp(7), dp(10), dp(7));
+        etSiteUrl.setBackground(makeRoundedBg(0xFF0F172A, 0xFF334155, dp(8)));
+        inRow.addView(etSiteUrl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnRunSite = makePillButton("Test", 0xFF0284C7, 0xFFFFFFFF);
+        btnRunSite.setPadding(dp(12), dp(7), dp(12), dp(7));
+        btnRunSite.setOnClickListener(v -> runSingleDiagnostic("site"));
+        inRow.addView(btnRunSite, lpWrapWrap(dp(6), 0, 0, 0));
+
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        siteChipsContainer = new LinearLayout(this);
+        siteChipsContainer.setOrientation(LinearLayout.HORIZONTAL);
+        chipScroll.addView(siteChipsContainer);
+        card.addView(chipScroll, lpMatchWrap(0, 0, 0, dp(6)));
+        rebuildSiteChips();
+
+        TextView tvHl = makeText("Paste a URL and tap Test.", 12f, 0xFFCBD5E1, true);
+        card.addView(tvHl, lpMatchWrap(0, 0, 0, dp(4)));
+        diagHeadlines.put("site", tvHl);
+
+        TextView tvDet = makeText("", 10.5f, 0xFFE2E8F0, false);
+        tvDet.setTypeface(Typeface.MONOSPACE);
+        tvDet.setPadding(dp(10), dp(8), dp(10), dp(8));
+        tvDet.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
+        tvDet.setVisibility(View.GONE);
+        card.addView(tvDet);
+        diagDetails.put("site", tvDet);
+    }
+
+    private LinearLayout addDiagModuleCard(LinearLayout parent, String key, String title, String costBadge, String subtitle) {
+        LinearLayout card = makeCard();
+        parent.addView(card, lpMatchWrap(0, 0, 0, dp(10)));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(top, lpMatchWrap(0, 0, 0, dp(4)));
+
+        top.addView(makeText(title, 13.5f, 0xFFF8FAFC, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (costBadge != null && !costBadge.isEmpty()) {
+            TextView cost = makeText(costBadge, 9.5f, 0xFF94A3B8, true);
+            cost.setPadding(dp(6), dp(2), dp(6), dp(2));
+            cost.setBackground(makeRoundedBg(0xFF0F172A, 0xFF334155, dp(6)));
+            top.addView(cost, lpWrapWrap(0, 0, dp(5), 0));
+        }
+
+        TextView badge = makeText("IDLE", 9.5f, 0xFF94A3B8, true);
+        badge.setPadding(dp(6), dp(2), dp(6), dp(2));
         badge.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(8)));
         top.addView(badge, lpWrapWrap(0, 0, dp(5), 0));
         diagBadges.put(key, badge);
 
         Button btnHelp = makePillButton("?", 0xFF1E293B, 0xFF38BDF8);
-        btnHelp.setPadding(dp(9), dp(4), dp(9), dp(4));
+        btnHelp.setPadding(dp(8), dp(4), dp(8), dp(4));
         btnHelp.setOnClickListener(v -> DiagnosticHelpDialog.show(this, key));
         top.addView(btnHelp, lpWrapWrap(0, 0, dp(5), 0));
 
         Button btnRun = makePillButton("Run", 0xFF0F172A, 0xFF38BDF8);
-        btnRun.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnRun.setPadding(dp(9), dp(4), dp(9), dp(4));
         btnRun.setOnClickListener(v -> runSingleDiagnostic(key));
         top.addView(btnRun);
 
         card.addView(makeText(subtitle, 11.5f, 0xFF94A3B8, false), lpMatchWrap(0, 0, 0, dp(6)));
 
-        TextView tvHl = makeText("Not run yet.", 12.2f, 0xFFCBD5E1, true);
+        TextView tvHl = makeText("Not run yet.", 12f, 0xFFCBD5E1, true);
         card.addView(tvHl, lpMatchWrap(0, 0, 0, dp(6)));
         diagHeadlines.put(key, tvHl);
 
-        TextView tvDet = makeText("", 11, 0xFFE2E8F0, false);
+        TextView tvDet = makeText("", 10.5f, 0xFFE2E8F0, false);
         tvDet.setTypeface(Typeface.MONOSPACE);
         tvDet.setPadding(dp(10), dp(8), dp(10), dp(8));
         tvDet.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
         tvDet.setVisibility(View.GONE);
         card.addView(tvDet, lpMatchWrap(0, 0, 0, 0));
         diagDetails.put(key, tvDet);
+        return card;
+    }
+
+    private void rebuildSiteChips() {
+        if (siteChipsContainer == null) return;
+        siteChipsContainer.removeAllViews();
+        List<String> saved = Prefs.getSavedSiteUrls(this);
+        for (int i = 0; i < saved.size(); i++) {
+            final String u = saved.get(i);
+            String label = u.length() > 26 ? u.substring(0, 24) + "…" : u;
+            TextView chip = makeText(label, 10.5f, 0xFFCBD5E1, true);
+            chip.setPadding(dp(9), dp(4), dp(9), dp(4));
+            chip.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(12)));
+            chip.setOnClickListener(v -> {
+                if (etSiteUrl != null) etSiteUrl.setText(u);
+                Prefs.setLastSiteUrl(this, u);
+            });
+            siteChipsContainer.addView(chip, lpWrapWrap(0, 0, dp(5), 0));
+        }
     }
 
     private void setDiagBusy(boolean busy, String statusMsg) {
@@ -2218,6 +2929,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 btnDiagStop.setEnabled(busy);
                 btnDiagStop.setAlpha(busy ? 1f : 0.45f);
             }
+            if (btnVpnAbStep != null) btnVpnAbStep.setEnabled(!busy);
             if (tvDiagSuiteStatus != null && statusMsg != null) {
                 tvDiagSuiteStatus.setText(statusMsg);
             }
@@ -2280,23 +2992,211 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 det.setText(r.details);
                 det.setVisibility(r.details.isEmpty() ? View.GONE : View.VISIBLE);
             }
+            if ("shaping".equals(r.key) && shapingChartView != null && lastShapingResult != null) {
+                shapingChartView.setResult(lastShapingResult);
+            }
+            refreshFlowAndVerdictUi();
         });
     }
 
+    private void ensureFlowContext(String transport) {
+        if (transport == null || "No Network".equals(transport) || "Unknown".equals(transport)) return;
+        String key = FlowScorer.buildContextKey(transport);
+        if (!key.equals(lastFlowContextKey)) {
+            lastFlowContextKey = key;
+            lastShapingResult = null;
+            lastSpeedResult = null;
+            lastDomIntlResult = null;
+            lastMtuResult = null;
+            lastBufferbloatResult = null;
+        }
+    }
+
     private DiagnosticEngine.ModuleResult executeDiagKey(String key) {
+        String transport = NetworkProber.detectTransport(getApplicationContext());
+        ensureFlowContext(transport);
         switch (key) {
+            case "shaping": {
+                ShapingProbe.Result sr = ShapingProbe.run(diagCancel);
+                if (!diagCancel.get()) {
+                    lastShapingResult = sr;
+                    if (sr.ok) {
+                        BaselineStore.recordThroughput(getApplicationContext(), transport,
+                                sr.avgMbps, -1, sr.burstMbps, sr.plateauMbps);
+                    }
+                    recomputeFlowScore(transport);
+                }
+                return sr.toModuleResult();
+            }
+            case "site": {
+                String raw = etSiteUrl != null ? etSiteUrl.getText().toString().trim() : Prefs.getLastSiteUrl(this);
+                if (raw.isEmpty()) {
+                    lastSiteResult = null;
+                    return new DiagnosticEngine.ModuleResult("site", "Real-Site / CDN Probe", "INFO",
+                            "Enter a domain or URL first", "", 1);
+                }
+                Prefs.addSavedSiteUrl(getApplicationContext(), raw);
+                runOnUiThread(this::rebuildSiteChips);
+                List<String> saved = Prefs.getSavedSiteUrls(getApplicationContext());
+                int idx = saved.indexOf(raw);
+                String alias = "Custom Site #" + (idx >= 0 ? (idx + 1) : 1);
+                SiteProbe.Result sr = SiteProbe.run(raw, alias, diagCancel);
+                if (!diagCancel.get()) {
+                    lastSiteResult = sr;
+                }
+                // Show full details on-screen locally; redaction happens on export when Hide URLs is ON
+                return sr.toModuleResult(false, diagRedactIp);
+            }
+            case "dom_intl": {
+                DiagnosticEngine.DomesticVsIntlResult dr = DiagnosticEngine.runDomesticVsIntl(getApplicationContext(), diagCancel);
+                if (!diagCancel.get() && (dr.module == null || !"Cancelled by user".equals(dr.module.headline))) {
+                    lastDomIntlResult = dr;
+                    double intlBest = dr.intlBestMbps();
+                    if (dr.domesticMbps > 0 || intlBest > 0) {
+                        BaselineStore.recordDomesticIntl(getApplicationContext(), transport,
+                                dr.domesticMbps, intlBest);
+                    }
+                    recomputeFlowScore(transport);
+                }
+                return dr.module;
+            }
+            case "mtu": {
+                MtuProbe.Result mr = MtuProbe.run(diagCancel);
+                if (!diagCancel.get()) {
+                    lastMtuResult = mr;
+                    recomputeFlowScore(transport);
+                }
+                return mr.toModuleResult();
+            }
+            case "bufferbloat": {
+                BufferbloatProbe.Result br = BufferbloatProbe.run(getApplicationContext(), diagCancel);
+                if (!diagCancel.get() && !br.cancelled) {
+                    lastBufferbloatResult = br;
+                    recomputeFlowScore(transport);
+                }
+                return br.toModuleResult(false, diagRedactIp);
+            }
             case "attribution":
                 return DiagnosticEngine.runFaultAttribution(getApplicationContext(), diagRedactIp, diagCancel);
             case "dns":
                 return DiagnosticEngine.runDnsLab(diagRedactIp, diagCancel);
-            case "dpi":
-                return DiagnosticEngine.runDpiAndStallCheck(diagCancel);
+            case "dpi": {
+                DiagnosticEngine.ModuleResult dr = DiagnosticEngine.runDpiAndStallCheck(diagCancel);
+                if (!diagCancel.get()) {
+                    synchronized (diagLastResults) { diagLastResults.put("dpi", dr); }
+                    recomputeFlowScore(transport);
+                }
+                return dr;
+            }
             case "vpn":
                 return DiagnosticEngine.runVpnReadiness(diagRedactIp, diagCancel);
             case "speed":
-            default:
-                return DiagnosticEngine.runSmartSpeedTest(diagCancel);
+            default: {
+                DiagnosticEngine.SpeedTestResult sp = DiagnosticEngine.runSmartSpeedTestDetailed(diagCancel);
+                if (!diagCancel.get()) {
+                    lastSpeedResult = sp;
+                    if (sp.singleMbps > 0 || sp.multiMbps > 0) {
+                        BaselineStore.recordThroughput(getApplicationContext(), transport,
+                                sp.singleMbps, sp.multiMbps, -1, -1);
+                    }
+                    recomputeFlowScore(transport);
+                }
+                return sp.module;
+            }
         }
+    }
+
+    private void recomputeFlowScore(String transport) {
+        ensureFlowContext(transport);
+        FlowScorer.FlowInputs in = new FlowScorer.FlowInputs();
+        in.vpnOn = transport != null && transport.contains("VPN");
+        String detailed = BaselineStore.detectDetailedTransport(getApplicationContext(), transport);
+        int bar = detailed.indexOf('|');
+        in.transportBase = bar > 0 ? detailed.substring(0, bar) : "Mobile";
+        in.baselineMbps = BaselineStore.getBaselineThroughputMbps(getApplicationContext(), transport);
+
+        FlowScorer.FlowSnapshot existing = FlowScorer.getCurrent(getApplicationContext(), transport);
+        if (existing != null && !existing.stale) {
+            in.singleMbps = existing.singleMbps;
+            in.multiMbps = existing.multiMbps;
+            in.domesticMbps = existing.domesticMbps;
+            in.burstMbps = existing.burstMbps;
+            in.plateauMbps = existing.plateauMbps;
+            in.dropRatio = existing.dropRatio;
+            in.steadyCv = existing.steadyCv;
+            if (existing.healthTested) {
+                in.stallCount = existing.stallCount;
+                in.dpiResets = existing.dpiResets;
+            }
+            if (existing.mtuTested) {
+                in.mtuTested = true;
+                in.mtuSuspected = existing.mtuSuspected;
+            }
+            if (existing.bloatDeltaMs >= 0) {
+                in.bloatDeltaMs = existing.bloatDeltaMs;
+                in.bloatSide = existing.bloatSide;
+            }
+            if (in.baselineMbps <= 0.5 && existing.baselineMbps > 0.5) {
+                in.baselineMbps = existing.baselineMbps;
+            }
+        }
+
+        boolean attemptedIntl = (in.singleMbps > 0 || in.multiMbps > 0 || in.plateauMbps > 0);
+        boolean anyIntlOk = attemptedIntl;
+
+        if (lastSpeedResult != null) {
+            attemptedIntl = true;
+            if (lastSpeedResult.singleMbps > 0) in.singleMbps = lastSpeedResult.singleMbps;
+            if (lastSpeedResult.multiMbps > 0) in.multiMbps = lastSpeedResult.multiMbps;
+            if (lastSpeedResult.singleMbps > 0 || lastSpeedResult.multiMbps > 0) anyIntlOk = true;
+            else if (existing == null || existing.stale) anyIntlOk = false;
+        }
+        if (lastShapingResult != null && lastShapingResult.ok) {
+            attemptedIntl = true;
+            anyIntlOk = true;
+            if (in.singleMbps <= 0) in.singleMbps = lastShapingResult.avgMbps;
+            in.burstMbps = lastShapingResult.burstMbps;
+            in.plateauMbps = lastShapingResult.plateauMbps;
+            in.dropRatio = lastShapingResult.dropRatio;
+            in.steadyCv = lastShapingResult.steadyCv;
+        }
+        if (lastDomIntlResult != null) {
+            attemptedIntl = true;
+            if (lastDomIntlResult.domesticMbps > 0) in.domesticMbps = lastDomIntlResult.domesticMbps;
+            double intlAltBest = lastDomIntlResult.intlBestMbps();
+            if (in.multiMbps <= 0 && intlAltBest > 0) in.multiMbps = intlAltBest;
+            if (intlAltBest > 0) anyIntlOk = true;
+        }
+        in.totalIntlFail = attemptedIntl && !anyIntlOk;
+
+        if (lastMtuResult != null) {
+            in.mtuTested = true;
+            in.mtuSuspected = lastMtuResult.suspectedMtuIssue;
+        }
+        if (lastBufferbloatResult != null && !lastBufferbloatResult.cancelled
+                && !BufferbloatProbe.SIDE_INCONCLUSIVE.equals(lastBufferbloatResult.side)) {
+            in.bloatDeltaMs = lastBufferbloatResult.worstDeltaMs();
+            in.bloatSide = lastBufferbloatResult.side;
+        }
+        DiagnosticEngine.ModuleResult dpiRes;
+        synchronized (diagLastResults) { dpiRes = diagLastResults.get("dpi"); }
+        if (dpiRes != null && !"INFO".equals(dpiRes.status) && dpiRes.details != null) {
+            String d = dpiRes.details;
+            in.stallCount = countOccurrences(d, "STALLED");
+            in.dpiResets = countOccurrences(d, "DPI_RESET");
+        }
+        FlowScorer.computeAndSave(getApplicationContext(), transport, in);
+        runOnUiThread(() -> {
+            rebuildBaselinesUi();
+            refreshFlowAndVerdictUi();
+        });
+    }
+
+    private static int countOccurrences(String text, String sub) {
+        if (text == null || sub == null || sub.isEmpty()) return 0;
+        int c = 0, idx = 0;
+        while ((idx = text.indexOf(sub, idx)) != -1) { c++; idx += sub.length(); }
+        return c;
     }
 
     private void runSingleDiagnostic(String key) {
@@ -2326,14 +3226,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             return;
         }
         diagCancel.set(false);
-        final String[] keys = new String[]{"attribution", "dns", "dpi", "vpn", "speed"};
-        setDiagBusy(true, "Running full 5-module checkup…");
+        final String[] keys = new String[]{"shaping", "dom_intl", "bufferbloat", "mtu", "attribution", "dns", "dpi", "vpn", "speed"};
+        setDiagBusy(true, "Running full bottleneck check (~18–30 MB)…");
         diagExec.execute(() -> {
             try {
                 for (int i = 0; i < keys.length; i++) {
                     if (diagCancel.get()) break;
                     String k = keys[i];
-                    setDiagBusy(true, "Running step " + (i + 1) + "/5 (" + k + ")…");
+                    setDiagBusy(true, "Step " + (i + 1) + "/" + keys.length + " (" + k + ")…");
                     setModuleRunning(k);
                     DiagnosticEngine.ModuleResult r = executeDiagKey(k);
                     applyModuleResult(r);
@@ -2342,15 +3242,516 @@ public final class MainActivity extends Activity implements LiveState.Listener {
                 diagRunning.set(false);
                 setDiagBusy(false, diagCancel.get()
                         ? "Full checkup stopped by user."
-                        : "Full checkup complete — tap Export HTML to save report.");
+                        : "Bottleneck check complete — export HTML or MD anytime.");
             }
         });
     }
 
-    private void exportDiagnosticsHtml() {
-        List<DiagnosticEngine.ModuleResult> list;
+    private void runVpnAbAction() {
+        if (diagExec.isShutdown()) return;
+        if (!diagRunning.compareAndSet(false, true)) {
+            Toast.makeText(this, "A diagnostic test is already running.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final VpnCompareSession.Snapshot existingA = VpnCompareSession.loadStepA(this);
+        final VpnCompareSession.Snapshot existingB = VpnCompareSession.loadStepB(this);
+        final boolean isStepB = (existingA != null && existingB == null);
+        if (!isStepB && existingA != null) {
+            // Starting a fresh A/B run ("Re-run Step A"): clear previous pair first
+            VpnCompareSession.clear(this);
+            lastVpnDiff = null;
+            synchronized (diagLastResults) { diagLastResults.remove("vpn_ab"); }
+        }
+        diagCancel.set(false);
+        setDiagBusy(true, isStepB ? "Waiting 2s settle & running Step B…" : "Running VPN A/B Step A…");
+        setModuleRunning("vpn_ab");
+        diagExec.execute(() -> {
+            try {
+                VpnCompareSession.Snapshot snap = VpnCompareSession.captureSnapshot(getApplicationContext(), isStepB, diagCancel);
+                if (diagCancel.get()) {
+                    runOnUiThread(() -> {
+                        loadPersistedVpnAbState();
+                        refreshFlowAndVerdictUi();
+                    });
+                    return;
+                }
+                if (!isStepB) {
+                    VpnCompareSession.saveStepA(getApplicationContext(), snap);
+                    runOnUiThread(() -> {
+                        loadPersistedVpnAbState();
+                        refreshFlowAndVerdictUi();
+                    });
+                } else {
+                    VpnCompareSession.saveStepB(getApplicationContext(), snap);
+                    VpnCompareSession.DiffReport diff = VpnCompareSession.compare(existingA, snap);
+                    lastVpnDiff = diff;
+                    applyModuleResult(diff.toModuleResult());
+                    runOnUiThread(this::loadPersistedVpnAbState);
+                }
+            } finally {
+                diagRunning.set(false);
+                setDiagBusy(false, diagCancel.get()
+                        ? "VPN A/B cancelled."
+                        : (isStepB ? "VPN A/B comparison complete." : "Step A saved — toggle VPN then run Step B."));
+            }
+        });
+    }
+
+    private void loadPersistedVpnAbState() {
+        if (btnVpnAbStep == null || tvVpnAbHint == null) return;
+        VpnCompareSession.Snapshot a = VpnCompareSession.loadStepA(this);
+        VpnCompareSession.Snapshot b = VpnCompareSession.loadStepB(this);
+        String curTr = NetworkProber.detectTransport(this);
+        boolean curVpn = curTr.contains("VPN");
+
+        if (a == null) {
+            btnVpnAbStep.setText("Start Step A (" + (curVpn ? "VPN ON" : "DIRECT") + ")");
+            btnVpnAbStep.setBackground(makeRoundedBg(0xFF0284C7, 0xFF38BDF8, dp(20)));
+            tvVpnAbHint.setText("Snapshot Step A, toggle VPN ON/OFF, then run Step B (survives app switch).");
+            TextView badge = diagBadges.get("vpn_ab");
+            if (badge != null) {
+                badge.setText("IDLE");
+                badge.setTextColor(0xFF94A3B8);
+                badge.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(8)));
+            }
+            TextView hl = diagHeadlines.get("vpn_ab");
+            if (hl != null) { hl.setText("No A/B comparison yet."); hl.setTextColor(0xFFCBD5E1); }
+            TextView det = diagDetails.get("vpn_ab");
+            if (det != null) det.setVisibility(View.GONE);
+        } else if (b == null) {
+            boolean flipped = (curVpn != a.vpnOn);
+            btnVpnAbStep.setText(flipped ? "▶ Run Step B (" + (curVpn ? "VPN ON" : "DIRECT") + ")" : "Waiting for VPN flip…");
+            btnVpnAbStep.setBackground(makeRoundedBg(flipped ? 0xFF16A34A : 0xFFD97706, 0xFF334155, dp(20)));
+            tvVpnAbHint.setText(flipped
+                    ? "VPN flip detected! Tap Run Step B to finish the comparison."
+                    : ("Step A saved (" + (a.vpnOn ? "VPN ON" : "DIRECT") + "). Now toggle your VPN " + (a.vpnOn ? "OFF" : "ON") + "…"));
+            TextView badge = diagBadges.get("vpn_ab");
+            if (badge != null) {
+                badge.setText("STEP 1/2");
+                badge.setTextColor(0xFFFACC15);
+                badge.setBackground(makeRoundedBg(0xFF713F12, 0xFFFACC15, dp(8)));
+            }
+        } else {
+            lastVpnDiff = VpnCompareSession.compare(a, b);
+            DiagnosticEngine.ModuleResult mr = lastVpnDiff.toModuleResult();
+            synchronized (diagLastResults) {
+                diagLastResults.put("vpn_ab", mr);
+            }
+            btnVpnAbStep.setText("Re-run Step A");
+            btnVpnAbStep.setBackground(makeRoundedBg(0xFF1E293B, 0xFF38BDF8, dp(20)));
+            tvVpnAbHint.setText("Comparison complete. Tap Reset or Re-run Step A for a new test.");
+            TextView badge = diagBadges.get("vpn_ab");
+            if (badge != null) {
+                badge.setText(mr.status);
+                int fg = "OK".equals(mr.status) ? 0xFF4ADE80 : ("WARN".equals(mr.status) ? 0xFFFACC15 : 0xFF38BDF8);
+                int bg = "OK".equals(mr.status) ? 0xFF14532D : ("WARN".equals(mr.status) ? 0xFF713F12 : 0xFF1E293B);
+                badge.setTextColor(fg);
+                badge.setBackground(makeRoundedBg(bg, fg, dp(8)));
+            }
+            TextView hl = diagHeadlines.get("vpn_ab");
+            if (hl != null) { hl.setText(mr.headline); }
+            TextView det = diagDetails.get("vpn_ab");
+            if (det != null) { det.setText(mr.details); det.setVisibility(View.VISIBLE); }
+        }
+    }
+
+    private void registerVpnFlipCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || vpnFlipCallback != null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            vpnFlipCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    runOnUiThread(() -> { loadPersistedVpnAbState(); refreshFlowAndVerdictUi(); });
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    runOnUiThread(() -> { loadPersistedVpnAbState(); refreshFlowAndVerdictUi(); });
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    runOnUiThread(() -> { loadPersistedVpnAbState(); refreshFlowAndVerdictUi(); });
+                }
+            };
+            cm.registerDefaultNetworkCallback(vpnFlipCallback);
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterVpnFlipCallback() {
+        if (vpnFlipCallback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(vpnFlipCallback);
+            } catch (Throwable ignored) {}
+            vpnFlipCallback = null;
+        }
+    }
+
+    private VerdictEngine.VerdictReport computeCurrentVerdict(boolean hideUrlsFlag) {
+        ProbeResult live = LiveState.getLatest();
+        String tr = live != null ? live.transportLabel : NetworkProber.detectTransport(this);
+        ensureFlowContext(tr);
+        VerdictEngine.Inputs vi = new VerdictEngine.Inputs();
+        vi.liveProbe = live;
+        vi.flow = FlowScorer.getCurrent(this, tr);
+        vi.shaping = lastShapingResult;
+        vi.vpnDiff = lastVpnDiff;
+        vi.site = lastSiteResult;
+        vi.mtu = lastMtuResult;
+        vi.bufferbloat = (lastBufferbloatResult != null && !lastBufferbloatResult.cancelled) ? lastBufferbloatResult : null;
+        vi.domIntl = lastDomIntlResult;
         synchronized (diagLastResults) {
-            list = new ArrayList<>(diagLastResults.values());
+            DiagnosticEngine.ModuleResult dpi = diagLastResults.get("dpi");
+            vi.dpi = (dpi != null && !"INFO".equals(dpi.status)) ? dpi : null;
+            vi.speed = diagLastResults.get("speed");
+        }
+        double curSingleMbps = -1;
+        double curMultiMbps = -1;
+        double curDomIntlMbps = -1;
+        if (lastSpeedResult != null) {
+            if (lastSpeedResult.singleMbps > 0) curSingleMbps = lastSpeedResult.singleMbps;
+            if (lastSpeedResult.multiMbps > 0) curMultiMbps = lastSpeedResult.multiMbps;
+        }
+        if (curSingleMbps <= 0 && lastShapingResult != null && lastShapingResult.ok) {
+            curSingleMbps = lastShapingResult.avgMbps;
+        }
+        if (lastDomIntlResult != null) {
+            vi.domesticMbps = lastDomIntlResult.domesticMbps;
+            vi.intlBestMbps = lastDomIntlResult.intlBestMbps();
+            if (vi.intlBestMbps > 0) curDomIntlMbps = vi.intlBestMbps;
+        }
+        vi.vpnOn = tr != null && tr.contains("VPN");
+        if (curSingleMbps > 0 || curMultiMbps > 0 || curDomIntlMbps > 0) {
+            vi.baselineComparison = BaselineStore.evaluateComparison(
+                    this, tr, curSingleMbps, curMultiMbps, curDomIntlMbps, vi.domesticMbps);
+        }
+        vi.passiveBaselineDelta = live != null ? live.baselineDelta : "";
+        vi.hideUrls = hideUrlsFlag;
+        return VerdictEngine.evaluate(vi);
+    }
+
+    private FlowScorer.FlowEvaluation evaluateCurrentFlow(ProbeResult live, String tr) {
+        boolean liveActive = LiveState.isRunning()
+                && !LiveState.isPaused()
+                && !LiveState.isNoNetwork()
+                && LiveState.getWarmupPhase() != LiveState.PHASE_CALCULATING;
+        return FlowScorer.evaluateHybrid(
+                this,
+                tr,
+                live,
+                liveActive,
+                LiveState.isPaused(),
+                LiveState.isNoNetwork()
+        );
+    }
+
+    private void openFlowScoreDialog() {
+        ProbeResult live = LiveState.getLatest();
+        String tr = live != null ? live.transportLabel : NetworkProber.detectTransport(this);
+        ensureFlowContext(tr);
+        FlowScorer.FlowEvaluation eval = evaluateCurrentFlow(live, tr);
+        FlowScoreDialog.show(this, eval, new FlowScoreDialog.Actions() {
+            @Override
+            public void onRunFullCheck() {
+                switchMainTab(true);
+                runAllDiagnostics();
+            }
+
+            @Override
+            public void onRunShapingOnly() {
+                switchMainTab(true);
+                runSingleDiagnostic("shaping");
+            }
+        });
+    }
+
+    private void styleFlowModeBadge(TextView tv, String mode, boolean stale) {
+        if (tv == null) return;
+        String text;
+        int bg;
+        int fg;
+        if (FlowScorer.MODE_HYBRID.equals(mode)) {
+            text = stale ? "HYBRID*" : "HYBRID";
+            bg = stale ? 0xFF422006 : 0xFF0C4A6E;
+            fg = stale ? 0xFFFACC15 : 0xFF38BDF8;
+        } else if (FlowScorer.MODE_LIVE.equals(mode)) {
+            text = "LIVE";
+            bg = 0xFF14532D;
+            fg = 0xFF4ADE80;
+        } else if (FlowScorer.MODE_SNAPSHOT.equals(mode)) {
+            text = stale ? "STALE" : "SNAP";
+            bg = stale ? 0xFF422006 : 0xFF1E293B;
+            fg = stale ? 0xFFFACC15 : 0xFFCBD5E1;
+        } else {
+            text = "UNTESTED";
+            bg = 0xFF1E293B;
+            fg = 0xFF94A3B8;
+        }
+        tv.setText(text);
+        tv.setTextColor(fg);
+        tv.setBackground(makeRoundedBg(bg, fg, dp(6)));
+    }
+
+    private void refreshFlowAndVerdictUi() {
+        if (isFinishing() || isDestroyed()) return;
+        ProbeResult live = LiveState.getLatest();
+        String tr = live != null ? live.transportLabel : NetworkProber.detectTransport(this);
+        FlowScorer.FlowEvaluation eval = evaluateCurrentFlow(live, tr);
+
+        int fc;
+        if (eval.score < 0) {
+            fc = 0xFF64748B;
+        } else if (eval.stale && FlowScorer.MODE_SNAPSHOT.equals(eval.mode)) {
+            fc = 0xFF94A3B8;
+        } else if (eval.score >= 80) {
+            fc = 0xFF22C55E;
+        } else if (eval.score >= 62) {
+            fc = 0xFF4ADE80;
+        } else if (eval.score >= 42) {
+            fc = 0xFFFACC15;
+        } else {
+            fc = 0xFFEF4444;
+        }
+        String scoreText = eval.score >= 0 ? (eval.score + "%") : "--";
+        int ageColor = eval.liveAdjustment < 0 ? 0xFFF87171
+                : (eval.stale ? 0xFFFACC15
+                : (FlowScorer.MODE_LIVE.equals(eval.mode) ? 0xFF4ADE80 : 0xFF38BDF8));
+
+        // Update Monitor Flow Score Hero Box
+        if (tvFlowScore != null && tvFlowLabel != null && tvFlowAge != null) {
+            tvFlowScore.setText(scoreText);
+            tvFlowScore.setTextColor(fc);
+            tvFlowLabel.setText(eval.label);
+            tvFlowLabel.setTextColor(eval.score < 0 ? 0xFF94A3B8 : fc);
+            tvFlowAge.setText(eval.ageText);
+            tvFlowAge.setTextColor(ageColor);
+            styleFlowModeBadge(tvFlowMode, eval.mode, eval.stale);
+        }
+
+        // Update Diagnostics Synced Flow Score Summary Card
+        if (tvDiagFlowScore != null && tvDiagFlowLabel != null && tvDiagFlowAge != null) {
+            tvDiagFlowScore.setText(scoreText);
+            tvDiagFlowScore.setTextColor(fc);
+            tvDiagFlowLabel.setText(eval.label);
+            tvDiagFlowLabel.setTextColor(eval.score < 0 ? 0xFF94A3B8 : fc);
+            String diagSub = eval.ageText + "  ·  tap for breakdown";
+            tvDiagFlowAge.setText(diagSub);
+            tvDiagFlowAge.setTextColor(ageColor);
+            styleFlowModeBadge(tvDiagFlowMode, eval.mode, eval.stale);
+        }
+
+        // Compute Verdict (on-screen shows full URLs locally; export respects diagHideUrls!)
+        VerdictEngine.VerdictReport vr = computeCurrentVerdict(false);
+        VerdictEngine.Candidate p = vr.primary;
+        int sc = "OK".equals(p.severity) ? 0xFF4ADE80 : ("WARN".equals(p.severity) ? 0xFFFACC15 : ("FAIL".equals(p.severity) ? 0xFFF87171 : 0xFF38BDF8));
+
+        if (verdictBanner != null && tvBannerTitle != null && tvBannerSub != null && btnBannerAction != null) {
+            String icon = "OK".equals(p.severity) ? "✓ " : ("INFO".equals(p.severity) ? "ℹ " : "⚠ ");
+            tvBannerTitle.setText(icon + p.label + " • " + p.confidence + " confidence");
+            tvBannerTitle.setTextColor(sc);
+            String sub = (live != null && live.baselineDelta != null && !live.baselineDelta.isEmpty())
+                    ? live.baselineDelta : p.summary;
+            tvBannerSub.setText(sub);
+            verdictBanner.setBackground(makeRoundedBg(0xFF131B2E, sc, dp(12)));
+            bannerActionKey = p.actionKey;
+            if ("vpn_ab".equals(p.actionKey)) btnBannerAction.setText("Run A/B");
+            else if ("site".equals(p.actionKey)) btnBannerAction.setText("Site");
+            else if ("bufferbloat".equals(p.actionKey)) btnBannerAction.setText("Bloat");
+            else if ("dom_intl".equals(p.actionKey)) btnBannerAction.setText("IR/Intl");
+            else btnBannerAction.setText("Check");
+        }
+
+        if (evidenceCard != null && tvEvPrimary != null && tvEvBullets != null && tvEvHint != null) {
+            evidenceCard.setBackground(makeRoundedBg(0xFF131B2E, sc, dp(14)));
+            tvEvPrimary.setText("Primary: " + p.label + " (" + p.confidence + ")");
+            tvEvPrimary.setTextColor(sc);
+            if (vr.secondary != null) {
+                tvEvSecondary.setText("Secondary: " + vr.secondary.label + " (" + vr.secondary.confidence + ")");
+                tvEvSecondary.setVisibility(View.VISIBLE);
+            } else {
+                tvEvSecondary.setVisibility(View.GONE);
+            }
+            StringBuilder eb = new StringBuilder();
+            for (String line : vr.allEvidence) {
+                if (eb.length() > 0) eb.append('\n');
+                eb.append("• ").append(line);
+            }
+            tvEvBullets.setText(eb.toString());
+
+            if (btnEvEn != null && btnEvFa != null) {
+                btnEvEn.setBackground(makeRoundedBg(!verdictFa ? 0xFF0284C7 : 0xFF1E293B, 0xFF334155, dp(12)));
+                btnEvEn.setTextColor(!verdictFa ? 0xFFFFFFFF : 0xFF94A3B8);
+                btnEvFa.setBackground(makeRoundedBg(verdictFa ? 0xFF0284C7 : 0xFF1E293B, 0xFF334155, dp(12)));
+                btnEvFa.setTextColor(verdictFa ? 0xFFFFFFFF : 0xFF94A3B8);
+            }
+            if (verdictFa) {
+                tvEvHint.setText("پیشنهاد: " + p.hintFa);
+                tvEvHint.setTextDirection(View.TEXT_DIRECTION_RTL);
+                tvEvHint.setGravity(Gravity.RIGHT);
+            } else {
+                tvEvHint.setText("Hint: " + p.hintEn);
+                tvEvHint.setTextDirection(View.TEXT_DIRECTION_LTR);
+                tvEvHint.setGravity(Gravity.LEFT);
+            }
+        }
+    }
+
+    private void jumpToDiagnosticsEvidence() {
+        switchMainTab(true);
+        if (mainScrollView != null && diagEvidenceAnchor != null) {
+            mainScrollView.post(() -> scrollToView(diagEvidenceAnchor));
+        }
+    }
+
+    private void scrollToView(View target) {
+        if (mainScrollView == null || target == null || mainScrollView.getChildCount() == 0) return;
+        try {
+            android.graphics.Rect r = new android.graphics.Rect();
+            target.getDrawingRect(r);
+            ((ViewGroup) mainScrollView.getChildAt(0)).offsetDescendantRectToMyCoords(target, r);
+            mainScrollView.smoothScrollTo(0, Math.max(0, r.top - dp(40)));
+        } catch (Throwable ignored) {}
+    }
+
+    private void rebuildBaselinesUi() {
+        List<BaselineStore.BucketSummary> list = BaselineStore.getAllSummaries(this);
+        if (tvMonitorBaselineText != null) {
+            if (list.isEmpty()) {
+                tvMonitorBaselineText.setText("Local baselines collecting (0 extra background bytes).");
+            } else {
+                String curKey = BaselineStore.buildBucketKey(this, NetworkProber.detectTransport(this));
+                String nightKey = BaselineStore.getNightBucketKey(curKey);
+                BaselineStore.BucketSummary cur = null;
+                BaselineStore.BucketSummary night = null;
+                for (BaselineStore.BucketSummary bs : list) {
+                    if (curKey.equals(bs.key)) cur = bs;
+                    if (nightKey.equals(bs.key)) night = bs;
+                }
+                if (cur != null) {
+                    double curDl = cur.medianSingleMbps > 0 ? cur.medianSingleMbps : cur.medianIntlSingleMbps;
+                    String nightPart = "";
+                    if (night != null && !curKey.equals(nightKey)) {
+                        double nightDl = night.medianSingleMbps > 0 ? night.medianSingleMbps : night.medianIntlSingleMbps;
+                        if (nightDl > 0) {
+                            nightPart = String.format(Locale.US, " · Night(00–06) %.1fM", nightDl);
+                        }
+                    }
+                    tvMonitorBaselineText.setText(String.format(Locale.US,
+                            "Current (%s): %dn · RD %.0fms (IQR %.0f) · DL %s%s",
+                            cur.key.replace("|", "+"), cur.sampleCount,
+                            cur.medianRealMs > 0 ? cur.medianRealMs : 0, cur.iqrRealMs,
+                            curDl > 0 ? String.format(Locale.US, "%.1fM", curDl) : "--",
+                            nightPart));
+                } else {
+                    tvMonitorBaselineText.setText(list.size() + " saved local baseline bucket(s). Open Diagnostics → Local Baselines to inspect.");
+                }
+            }
+        }
+        if (baselinesContainer == null) return;
+        baselinesContainer.removeAllViews();
+        if (list.isEmpty()) {
+            baselinesContainer.addView(makeText("No local baselines recorded yet.", 11.5f, 0xFF64748B, false));
+            return;
+        }
+        for (BaselineStore.BucketSummary bs : list) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(6), dp(8), dp(6));
+            row.setBackground(makeRoundedBg(0xFF0F172A, 0xFF1E293B, dp(8)));
+
+            double shownDl = bs.medianSingleMbps > 0 ? bs.medianSingleMbps : bs.medianIntlSingleMbps;
+            String offPeakTag = "Night".equals(BaselineStore.extractTimeBucket(bs.key)) ? " [off-peak]" : "";
+            String multiPart = bs.medianMultiMbps > 0 ? String.format(Locale.US, " / 4s %.1fM", bs.medianMultiMbps) : "";
+            String text = String.format(Locale.US, "%s%s (%dn)\nRD %.0fms (IQR %.0f) · TCP %.0fms · DL %s%s",
+                    bs.key.replace("|", "+"), offPeakTag, bs.sampleCount,
+                    Math.max(0, bs.medianRealMs), bs.iqrRealMs, Math.max(0, bs.medianTcpMs),
+                    shownDl > 0 ? String.format(Locale.US, "%.1fM", shownDl) : "--",
+                    multiPart);
+            TextView tv = makeText(text, 10.5f, 0xFFCBD5E1, false);
+            tv.setTypeface(Typeface.MONOSPACE);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button btnDel = makePillButton("×", 0xFF1E293B, 0xFFF87171);
+            btnDel.setPadding(dp(9), dp(3), dp(9), dp(3));
+            btnDel.setOnClickListener(v -> {
+                BaselineStore.deleteBucket(this, bs.key);
+                rebuildBaselinesUi();
+            });
+            row.addView(btnDel);
+            baselinesContainer.addView(row, lpMatchWrap(0, 0, 0, dp(5)));
+        }
+    }
+
+    private void confirmClearAllLocalData() {
+        new AlertDialog.Builder(this)
+                .setTitle("Clear All Local Data?")
+                .setMessage("Deletes all local baselines, saved site URLs, VPN A/B snapshots, and Flow Score.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear", (d, w) -> {
+                    BaselineStore.clearAll(this);
+                    Prefs.clearSavedSiteUrls(this);
+                    VpnCompareSession.clear(this);
+                    FlowScorer.clear(this);
+                    lastVpnDiff = null;
+                    lastSiteResult = null;
+                    lastShapingResult = null;
+                    lastMtuResult = null;
+                    lastBufferbloatResult = null;
+                    lastDomIntlResult = null;
+                    lastSpeedResult = null;
+                    lastFlowContextKey = "";
+                    synchronized (diagLastResults) { diagLastResults.clear(); }
+                    for (String k : new String[]{"shaping", "site", "dom_intl", "bufferbloat", "mtu", "attribution", "dns", "dpi", "vpn", "speed"}) {
+                        TextView b = diagBadges.get(k);
+                        if (b != null) {
+                            b.setText("IDLE");
+                            b.setTextColor(0xFF94A3B8);
+                            b.setBackground(makeRoundedBg(0xFF1E293B, 0xFF334155, dp(8)));
+                        }
+                        TextView hl = diagHeadlines.get(k);
+                        if (hl != null) {
+                            hl.setText("site".equals(k) ? "Paste a URL and tap Test." : "Not run yet.");
+                            hl.setTextColor(0xFFCBD5E1);
+                        }
+                        TextView det = diagDetails.get(k);
+                        if (det != null) { det.setText(""); det.setVisibility(View.GONE); }
+                    }
+                    if (shapingChartView != null) shapingChartView.setResult(null);
+                    rebuildSiteChips();
+                    rebuildBaselinesUi();
+                    loadPersistedVpnAbState();
+                    refreshFlowAndVerdictUi();
+                    Toast.makeText(this, "All local diagnostic data cleared", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void exportDiagnosticsReport(boolean asMarkdown) {
+        List<DiagnosticEngine.ModuleResult> list = new ArrayList<>();
+        synchronized (diagLastResults) {
+            for (DiagnosticEngine.ModuleResult m : diagLastResults.values()) {
+                if ("site".equals(m.key) && lastSiteResult != null) {
+                    list.add(lastSiteResult.toModuleResult(diagHideUrls, diagRedactIp));
+                } else if ("bufferbloat".equals(m.key) && lastBufferbloatResult != null) {
+                    list.add(lastBufferbloatResult.toModuleResult(diagHideUrls, diagRedactIp));
+                } else {
+                    String hl = m.headline;
+                    String det = m.details;
+                    if ("dom_intl".equals(m.key) && lastDomIntlResult != null) {
+                        hl = DiagnosticEngine.maskDomesticHostIfNeeded(hl, lastDomIntlResult.domesticSource, diagHideUrls);
+                        det = DiagnosticEngine.maskDomesticHostIfNeeded(det, lastDomIntlResult.domesticSource, diagHideUrls);
+                    }
+                    if (diagRedactIp) {
+                        hl = DiagnosticEngine.redactTextIps(hl);
+                        det = DiagnosticEngine.redactTextIps(det);
+                    }
+                    list.add(new DiagnosticEngine.ModuleResult(m.key, m.title, m.status, hl, det, m.elapsedMs));
+                }
+            }
         }
         if (list.isEmpty()) {
             Toast.makeText(this, "Run at least one diagnostic test first.", Toast.LENGTH_SHORT).show();
@@ -2358,20 +3759,42 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         }
         if (diagExec.isShutdown()) return;
         final String transport = NetworkProber.detectTransport(getApplicationContext());
+        VerdictEngine.VerdictReport vr = computeCurrentVerdict(diagHideUrls);
+        StringBuilder vb = new StringBuilder();
+        vb.append(vr.primary.label).append(" (").append(vr.primary.confidence).append(") — ").append(vr.primary.summary);
+        if (vr.secondary != null) {
+            vb.append("\nSecondary: ").append(vr.secondary.label).append(" (").append(vr.secondary.confidence).append(")");
+        }
+        if (vr.allEvidence != null) {
+            int limit = Math.min(vr.allEvidence.size(), 6);
+            for (int i = 0; i < limit; i++) {
+                vb.append("\n• ").append(vr.allEvidence.get(i));
+            }
+        }
+        String verdictHeader = vb.toString();
+        if (diagHideUrls && lastDomIntlResult != null) {
+            verdictHeader = DiagnosticEngine.maskDomesticHostIfNeeded(verdictHeader, lastDomIntlResult.domesticSource, true);
+        }
+        if (diagHideUrls && lastBufferbloatResult != null) {
+            verdictHeader = DiagnosticEngine.maskDomesticHostIfNeeded(verdictHeader, lastBufferbloatResult.domSource, true);
+        }
+        if (diagRedactIp) verdictHeader = DiagnosticEngine.redactTextIps(verdictHeader);
         final DiagnosticEngine.FullReport report = new DiagnosticEngine.FullReport(
-                System.currentTimeMillis(), transport, diagRedactIp, list);
+                System.currentTimeMillis(), transport, diagRedactIp, diagHideUrls, verdictHeader, list);
         diagExec.execute(() -> {
             try {
-                String saved = DiagnosticEngine.exportHtmlToDownloads(getApplicationContext(), report);
+                String saved = asMarkdown
+                        ? DiagnosticEngine.exportMarkdownToDownloads(getApplicationContext(), report)
+                        : DiagnosticEngine.exportHtmlToDownloads(getApplicationContext(), report);
                 runOnUiThread(() -> {
                     if (!isFinishing() && !isDestroyed()) {
-                        Toast.makeText(this, "Saved HTML report: " + saved, Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "Saved report: " + saved, Toast.LENGTH_LONG).show();
                     }
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> {
                     if (!isFinishing() && !isDestroyed()) {
-                        Toast.makeText(this, "HTML export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
                     }
                 });
             }

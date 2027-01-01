@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
@@ -40,8 +41,18 @@ public sealed class MainForm : Form
     private readonly EventWaitHandle? _showEvent;
     private readonly CancellationTokenSource _showListenerCts = new();
 
+    private const int BaseFormW = 580;
+    private const int BaseFormH = 840;
+    private const int BaseMinFormW = 500;
+    private const int BaseMinFormH = 620;
+
     private bool _allowRealClose;
     private bool _toolsExpandedInNormal;
+    private Panel _scrollPanel = null!;
+    private TableLayoutPanel _rootStack = null!;
+    private float _appliedDpiScale = 1f;
+    private bool _relayoutPending;
+    private bool _isRelayouting;
 
     // Top-level tabs (Monitor | Diagnostics) & Diagnostics Suite state
     private ModernButton _btnTabMonitor = null!;
@@ -134,13 +145,14 @@ public sealed class MainForm : Form
             : "2.8";
 
         Text = $"NetPulse v{_versionName}";
-        Size = new Size(580, 840);
-        MinimumSize = new Size(500, 620);
+        AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = BgRoot;
         ForeColor = FgPrimary;
         Font = new Font("Segoe UI", 9.5f);
         DoubleBuffered = true;
+        Size = new Size(BaseFormW, BaseFormH);
+        MinimumSize = new Size(BaseMinFormW, BaseMinFormH);
 
         // Dark System Tray Menu
         var trayMenu = new ContextMenuStrip
@@ -171,6 +183,15 @@ public sealed class MainForm : Form
         Icon = _trayIcon.Icon;
 
         BuildUi();
+        DpiLayout.CaptureTree(this);
+        _appliedDpiScale = DpiLayout.GetScale(this);
+        Size = new Size(DpiLayout.S(BaseFormW, _appliedDpiScale), DpiLayout.S(BaseFormH, _appliedDpiScale));
+        DpiLayout.ApplyTree(this, _appliedDpiScale);
+        DpiLayout.ClampFormToWorkingArea(this, BaseMinFormW, BaseMinFormH, _appliedDpiScale);
+        SyncRootWidth();
+
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+
         RefreshConfigButtons();
         RebuildSavedLogs();
 
@@ -205,6 +226,7 @@ public sealed class MainForm : Form
         Shown += async (_, _) =>
         {
             TryEnableDarkTitleBar();
+            RelayoutForCurrentDpi(clampWindow: true);
             if (startMinimized)
             {
                 Hide();
@@ -213,6 +235,100 @@ public sealed class MainForm : Form
             if (!_prefs.FirstLaunchDone) ShowFirstLaunchModePicker();
             await MaybeAutoCheckUpdatesAsync();
         };
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (IsDisposed) return;
+        float newScale = Math.Clamp(e.DeviceDpiNew / 96f, 0.75f, 3.5f);
+        _appliedDpiScale = newScale;
+        SuspendLayout();
+        try
+        {
+            if (e.SuggestedRectangle.Width > 0 && e.SuggestedRectangle.Height > 0)
+            {
+                Bounds = e.SuggestedRectangle;
+            }
+            DpiLayout.ApplyTree(this, newScale);
+            DpiLayout.ClampFormToWorkingArea(this, BaseMinFormW, BaseMinFormH, newScale);
+            SyncRootWidth();
+        }
+        finally
+        {
+            ResumeLayout(true);
+            Invalidate(true);
+        }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        SafeUi(() => ScheduleRelayout(clampWindow: true));
+    }
+
+    private void ScheduleRelayout(bool clampWindow)
+    {
+        if (IsDisposed || !IsHandleCreated || _relayoutPending) return;
+        _relayoutPending = true;
+        BeginInvoke(() =>
+        {
+            _relayoutPending = false;
+            if (!IsDisposed) RelayoutForCurrentDpi(clampWindow);
+        });
+    }
+
+    private void RelayoutForCurrentDpi(bool clampWindow)
+    {
+        if (IsDisposed || _isRelayouting || _scrollPanel == null || _rootStack == null) return;
+        _isRelayouting = true;
+        try
+        {
+            float scale = DpiLayout.GetScale(this);
+            _appliedDpiScale = scale;
+            DpiLayout.ApplyTree(this, scale);
+            if (clampWindow)
+            {
+                DpiLayout.ClampFormToWorkingArea(this, BaseMinFormW, BaseMinFormH, scale);
+            }
+            SyncRootWidth();
+            Invalidate(true);
+        }
+        finally
+        {
+            _isRelayouting = false;
+        }
+    }
+
+    private void SyncRootWidth()
+    {
+        if (_scrollPanel == null || _rootStack == null || IsDisposed) return;
+        int availW = _scrollPanel.ClientSize.Width - _scrollPanel.Padding.Horizontal;
+        int targetW = Math.Max(DpiLayout.S(260, _appliedDpiScale), availW);
+        int padL = _scrollPanel.Padding.Left;
+        int padT = _scrollPanel.Padding.Top;
+        _rootStack.SuspendLayout();
+        try
+        {
+            if (_rootStack.Location.X != padL || _rootStack.Location.Y != padT)
+                _rootStack.Location = new Point(padL, padT);
+            _rootStack.MinimumSize = new Size(targetW, 0);
+            _rootStack.MaximumSize = new Size(targetW, 0);
+            if (_rootStack.Width != targetW)
+                _rootStack.Width = targetW;
+            DpiLayout.RefreshWrappedLabels(_rootStack, targetW - DpiLayout.S(36, _appliedDpiScale));
+        }
+        finally
+        {
+            _rootStack.ResumeLayout(true);
+        }
+        _rootStack.PerformLayout();
+        _scrollPanel.PerformLayout();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
+        base.OnFormClosed(e);
     }
 
     private void TryEnableDarkTitleBar()
@@ -305,20 +421,27 @@ public sealed class MainForm : Form
             BackColor = BgRoot,
             Padding = new Padding(14, 10, 14, 14)
         };
+        _scrollPanel = scroll;
         Controls.Add(scroll);
 
         var root = new TableLayoutPanel
         {
             ColumnCount = 1,
             RowCount = 0,
-            Dock = DockStyle.Top,
+            Dock = DockStyle.None,
+            Location = new Point(scroll.Padding.Left, scroll.Padding.Top),
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgRoot,
             Padding = new Padding(0, 0, 4, 8)
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        _rootStack = root;
         scroll.Controls.Add(root);
+        scroll.ClientSizeChanged += (_, _) =>
+        {
+            if (!_isRelayouting) SyncRootWidth();
+        };
 
         // ============================================================
         // 1. TOP BAR
@@ -435,7 +558,7 @@ public sealed class MainForm : Form
             AutoSize = true,
             Anchor = AnchorStyles.Left,
             Padding = new Padding(9, 4, 9, 4),
-            Margin = new Padding(0, 14, 10, 0)
+            Margin = new Padding(0, 0, 10, 0)
         };
         _lblSpeed = new Label
         {
@@ -446,7 +569,7 @@ public sealed class MainForm : Form
             AutoSize = true,
             Anchor = AnchorStyles.Right,
             Padding = new Padding(10, 5, 10, 5),
-            Margin = new Padding(0, 11, 0, 0)
+            Margin = new Padding(0)
         };
         heroTop.Controls.Add(_lblScore, 0, 0);
         heroTop.Controls.Add(_lblGrade, 1, 0);
@@ -665,7 +788,7 @@ public sealed class MainForm : Form
         var tgtRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Top, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 6) };
         tgtRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         tgtRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var txtWrap = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 8, Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), Margin = new Padding(0, 0, 8, 0), Height = 34 };
+        var txtWrap = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 8, Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), Margin = new Padding(0, 0, 8, 0), Height = 34, MinimumSize = new Size(0, 34) };
         _txtTarget = new TextBox { Text = _prefs.Target, Dock = DockStyle.Fill, BackColor = BgTile, ForeColor = FgPrimary, BorderStyle = BorderStyle.None, Font = new Font("Segoe UI", 9.5f) };
         txtWrap.Controls.Add(_txtTarget);
         var btnApplyTgt = MakePillButton("Apply", BgActive, BgActiveHover, Color.White, 78);
@@ -880,7 +1003,9 @@ public sealed class MainForm : Form
             grid.Margin = new Padding(0, 0, 0, 5);
             AddStackRow(_customTargetsTable, grid);
         }
-        _customTargetsTable.ResumeLayout();
+        DpiLayout.ApplyTree(_customTargetsTable, _appliedDpiScale);
+        _customTargetsTable.ResumeLayout(true);
+        ScheduleRelayout(clampWindow: false);
     }
 
     private void SetStartWithWindows(bool enabled)
@@ -1078,7 +1203,9 @@ public sealed class MainForm : Form
             itemCard.Controls.Add(inner);
             AddStackRow(_savedLogsTable, itemCard);
         }
-        _savedLogsTable.ResumeLayout();
+        DpiLayout.ApplyTree(_savedLogsTable, _appliedDpiScale);
+        _savedLogsTable.ResumeLayout(true);
+        ScheduleRelayout(clampWindow: false);
     }
 
     private void ExportLog(SessionRecorder.SessionLog log)
@@ -1099,7 +1226,8 @@ public sealed class MainForm : Form
         using var dlg = new Form
         {
             Text = "Recording Summary",
-            Size = new Size(470, 355),
+            AutoScaleMode = AutoScaleMode.None,
+            Size = new Size(DpiLayout.S(470, _appliedDpiScale), DpiLayout.S(355, _appliedDpiScale)),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -1109,7 +1237,11 @@ public sealed class MainForm : Form
             Font = new Font("Segoe UI", 9.5f),
             Padding = new Padding(16)
         };
-        dlg.Shown += (_, _) => { try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { } };
+        dlg.Shown += (_, _) =>
+        {
+            try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { }
+            DpiLayout.ClampFormToWorkingArea(dlg, 470, 355, _appliedDpiScale);
+        };
 
         var body = MakeInnerStack();
         AddStackRow(body, new Label { Text = $"Avg Score: {log.AvgScore}%   ({SessionRecorder.FormatDuration(log.DurationSec)}, {log.SampleCount} samples)", Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = AccentGreen, AutoSize = true });
@@ -1171,6 +1303,7 @@ public sealed class MainForm : Form
         };
         AddStackRow(body, MakeButtonGrid(bClose, bCopy, bExp));
         dlg.Controls.Add(body);
+        DpiLayout.ApplyTree(dlg, _appliedDpiScale);
         dlg.ShowDialog(this);
     }
 
@@ -1187,7 +1320,8 @@ public sealed class MainForm : Form
         using var dlg = new Form
         {
             Text = "Multi-Target Check",
-            Size = new Size(460, 275),
+            AutoScaleMode = AutoScaleMode.None,
+            Size = new Size(DpiLayout.S(460, _appliedDpiScale), DpiLayout.S(275, _appliedDpiScale)),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -1196,7 +1330,11 @@ public sealed class MainForm : Form
             ForeColor = FgPrimary,
             Padding = new Padding(16)
         };
-        dlg.Shown += (_, _) => { try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { } };
+        dlg.Shown += (_, _) =>
+        {
+            try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { }
+            DpiLayout.ClampFormToWorkingArea(dlg, 460, 275, _appliedDpiScale);
+        };
 
         var body = MakeInnerStack();
         AddStackRow(body, new Label { Text = "Fresh single-socket TCP + HTTPS probe to 4 servers in parallel:", Font = new Font("Segoe UI", 9f), ForeColor = FgSecondary, AutoSize = true, Margin = new Padding(0, 0, 0, 10) });
@@ -1216,6 +1354,7 @@ public sealed class MainForm : Form
         bClose.Click += (_, _) => dlg.Close();
         AddStackRow(body, bClose);
         dlg.Controls.Add(body);
+        DpiLayout.ApplyTree(dlg, _appliedDpiScale);
 
         dlg.Shown += (_, _) =>
         {
@@ -1255,7 +1394,8 @@ public sealed class MainForm : Form
         using var dlg = new Form
         {
             Text = "Welcome to NetPulse",
-            Size = new Size(450, 250),
+            AutoScaleMode = AutoScaleMode.None,
+            Size = new Size(DpiLayout.S(450, _appliedDpiScale), DpiLayout.S(250, _appliedDpiScale)),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
@@ -1264,7 +1404,11 @@ public sealed class MainForm : Form
             ForeColor = FgPrimary,
             Padding = new Padding(18)
         };
-        dlg.Shown += (_, _) => { try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { } };
+        dlg.Shown += (_, _) =>
+        {
+            try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { }
+            DpiLayout.ClampFormToWorkingArea(dlg, 450, 250, _appliedDpiScale);
+        };
 
         var body = MakeInnerStack();
         AddStackRow(body, new Label { Text = "Choose Your Mode", Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = FgPrimary, AutoSize = true });
@@ -1281,6 +1425,7 @@ public sealed class MainForm : Form
         AddStackRow(body, bNorm);
         AddStackRow(body, bAdv);
         dlg.Controls.Add(body);
+        DpiLayout.ApplyTree(dlg, _appliedDpiScale);
         dlg.ShowDialog(this);
     }
 
@@ -1451,6 +1596,7 @@ public sealed class MainForm : Form
         {
             body.Visible = !body.Visible;
             hdr.Text = title + (body.Visible ? " ▾" : " ▸");
+            if (card.FindForm() is MainForm mf) mf.ScheduleRelayout(clampWindow: false);
         };
         AddStackRow(wrap, hdr);
         AddStackRow(wrap, body);
@@ -1602,6 +1748,7 @@ public sealed class MainForm : Form
             StyleChoice(_btnTabMonitor, !showDiagnostics);
             StyleChoice(_btnTabDiagnostics, showDiagnostics);
         }
+        ScheduleRelayout(clampWindow: false);
     }
 
     private void BuildDiagnosticsTabUi(TableLayoutPanel parent)

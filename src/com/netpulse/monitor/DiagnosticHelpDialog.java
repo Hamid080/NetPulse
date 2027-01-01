@@ -121,81 +121,151 @@ public final class DiagnosticHelpDialog {
 
     private static String[][] getEnglishSections() {
         return new String[][]{
+                {"flow_score", "Link Health % vs Flow Score %",
+                        "Why can Link Health say 60% while image-heavy sites (e.g. manga) feel painfully slow?\n"
+                                + "• Link Health %: Pure latency/jitter/loss on tiny HEAD /generate_204 requests — shows if the line responds quickly.\n"
+                                + "• Flow Score %: Real throughput, shaping/plateau curve, 1v4 per-flow ratio, stalls/DPI/MTU, and domestic-vs-intl gap. Cleared automatically when you toggle VPN or switch networks, and marked stale after 2 hours."},
+
+                {"verdict", "Evidence-Based Verdict Card",
+                        "Ranks the most likely cause with Low / Med / High confidence and exact bullet evidence.\n"
+                                + "• Splits congestion into Local / Radio Congestion (both domestic & intl unstable or domestic slow/jittery) vs Intl Egress Choke (VPN OFF: domestic IR clean while multiple unrelated intl targets are simultaneously slow/wavy/high-RTT).\n"
+                                + "• Also surfaces Loaded-RTT / Bufferbloat queueing and sharp drops or persistent off-peak choking vs your own baseline.\n"
+                                + "Client-side probes cannot prove ISP intent — NetPulse reports observable signatures instead of guessing."},
+
+                {"vpn_ab", "VPN A/B Compare (~6–10 MB)",
+                        "A guided 2-step snapshot test that survives switching apps to toggle your VPN:\n"
+                                + "• Step A captures latency, QUIC, 1-stream shaping curve, and 4-stream speed on your current state.\n"
+                                + "• Toggle VPN ON/OFF (NetPulse detects the flip automatically) and run Step B.\n"
+                                + "• If Direct is ≥2× faster than VPN → VPN bottleneck (slow server OR ISP throttling that VPN protocol/IP). If both hit the same low flat cap → ISP/line bottleneck."},
+
+                {"shaping", "Shaping / Plateau Curve (~4–8 MB)",
+                        "Downloads for up to 10s (6 MB cap) and records throughput every 250 ms.\n"
+                                + "• Cyan bars = burst phase, Amber bars = plateau phase, dashed line = detected cap.\n"
+                                + "• Fast burst dropping to a flat low cap (low variance CV) matches token-bucket rate limiting (shaping). Wild swings match congestion or radio instability."},
+
+                {"site", "Real-Site / CDN Probe (~1–2 MB)",
+                        "Tests any domain or slow image CDN URL side-by-side against cp.cloudflare.com.\n"
+                                + "• Checks DNS sinkhole, TCP/TLS/HTTP TTFB, bounded 512 KB download (mid-stream stalls), and a 4× parallel mini-burst (simulating manga page images).\n"
+                                + "• Reference fast + site slow/stalled → Site/CDN issue, not your whole connection."},
+
+                {"dom_intl", "Domestic vs Intl DL (~6 MB)",
+                        "Measures actual bounded download speed and waviness (CV) to clean Iranian mirror/CDNs (editable in Advanced settings) versus 3 unrelated international targets (Cloudflare, OVH, Debian/Fastly) plus Google RTT.\n"
+                                + "• Helps separate Local / Radio Congestion (domestic also slow/jittery) from Intl Egress Choke (domestic clean, multiple foreign targets degraded).\n"
+                                + "• Guardrail: When VPN is active, domestic traffic may exit through the VPN, so IR attribution is automatically skipped."},
+
+                {"bufferbloat", "Loaded-RTT / Bufferbloat (~2–8 MB)",
+                        "Measures idle TCP RTT vs RTT during bounded domestic IR DL and during international DL (grades A–F).\n"
+                                + "• Domestic DL spikes RTT (or intl DL spikes domestic IR RTT) → Local / radio / router queue (bufferbloat).\n"
+                                + "• Domestic IR stays clean while intl DL spikes intl RTT → International egress / shaping queue.\n"
+                                + "• Guardrail: When VPN is active, domestic DL is skipped and only VPN tunnel queueing is reported."},
+
+                {"mtu", "MTU & Fragmentation Check (<0.3 MB)",
+                        "Non-root Android check for tunnel MTU black holes:\n"
+                                + "• Layer 1: HTTPS stair-step (1 KB / 64 KB / 256 KB) download & upload.\n"
+                                + "• Layer 2: Best-effort UDP size sweep (1200 / 1350 / 1400 / 1472 B). Silent firewalls can mimic MTU drops without root."},
+
+                {"baselines", "Local Baselines (0 extra background bytes)",
+                        "Stores rolling medians & IQRs locally in baselines.json grouped by transport (Wi-Fi/5G/4G) + VPN + time of day (Night 00–06 / Morning / Day / Evening).\n"
+                                + "• Passively flags when latency is >2× your usual baseline for 3 consecutive probes — 100% local, zero cloud.\n"
+                                + "• Compares international speed apples-to-apples (1-stream vs 1-stream, 4-stream vs 4-stream) against both your same-hour AND off-peak Night (00–06) baseline to flag sharp drops or persistent off-peak choking."},
+
                 {"quic", "What is 'QUIC blocked' (HTTP/3)?",
                         "QUIC (the foundation of HTTP/3) is a modern UDP-based transport built to make websites, YouTube, and video calls faster:\n"
                                 + "• Why it exists: Faster initial page loads, no full-page freeze when 1 packet drops (no head-of-line blocking), and smooth Wi-Fi ↔ 4G switching.\n"
                                 + "• Why it's often blocked in Iran: QUIC encrypts headers from packet #1, making DPI inspection expensive — so ISPs block UDP/443 to force browsers back to TCP/443 and block QUIC-based VPNs.\n"
-                                + "• Real-world impact: ~5–10% on stable Wi-Fi, ~15–30% smoother browsing/video on lossy mobile links, and ~0% impact on TCP-based tools (like SSH, Codex CLI, or Antigravity/agy).\n"
-                                + "• Health Score stays pure: NetPulse does not subtract from your score for QUIC — it only shows this tag when UDP/443 is blocked."},
+                                + "• Health Score stays pure: NetPulse does not subtract from Link Health for QUIC."},
 
-                {"attribution", "1. 3-Way Fault Attribution (Where is the problem?)",
-                        "Tests 3 layers at once so you know whether a slowdown is your Wi-Fi/modem, a domestic outage, or international filtering:\n"
-                                + "• Tier 1 (Local Gateway): Checks your router/modem link.\n"
-                                + "• Tier 2 (Domestic IR): Checks clean Iranian websites (Aparat, Digikala, Shaparak).\n"
-                                + "• Tier 3 (International): Checks Cloudflare, Google, and GitHub.\n"
-                                + "If Tier 1 & 2 pass but Tier 3 fails, your modem and SIM are fine — the disruption is on the international path."},
+                {"attribution", "3-Way Fault Attribution (<0.1 MB)",
+                        "Tests 3 layers at once: Tier 1 (Local Gateway), Tier 2 (Domestic IR: Aparat/Digikala/Shaparak), Tier 3 (Intl: Cloudflare/Google/GitHub)."},
 
-                {"dns", "2. DNS & Encrypted DNS Lab (Fake Address Book Check)",
-                        "DNS is the internet's phonebook that turns site names into IP addresses.\n"
-                                + "• DNS Poisoning: The ISP returns a fake dead-end IP (like 10.10.34.x) or forces Google SafeSearch (216.239.38.120).\n"
-                                + "• Bare-IP DoH & DoT: Tests which encrypted DNS providers (Quad9 9.9.9.9, Google 8.8.8.8, AdGuard 94.140.14.14, Cloudflare 1.1.1.1) are currently open on your ISP so you know which one to configure."},
+                {"dns", "DNS & Encrypted DNS Lab (<0.1 MB)",
+                        "Checks system DNS poisoning & forced Google SafeSearch, then tests bare-IP DoH (Quad9, Google, AdGuard, Cloudflare) and DoT (port 853)."},
 
-                {"dpi", "3. DPI & Mid-Stream Download Stall (Why downloads freeze)",
-                        "Deep Packet Inspection (DPI) inspects traffic even after a site starts loading:\n"
-                                + "• TLS/SNI Reset: The connection opens, then gets cut immediately when your phone sends the website name.\n"
-                                + "• Mid-Stream Stall (512 KB): Downloads start normally, then freeze around 5 KB, 41 KB, or 256 KB (common with GitHub, Fastly, apt/pip). This test downloads 512 KB to catch freezes that quick pings miss."},
+                {"dpi", "DPI & Mid-Stream Stall (~1.5 MB)",
+                        "Checks TLS/SNI resets and downloads 512 KB to catch mid-stream freezes around 5 KB, 41 KB, or 256 KB."},
 
-                {"vpn", "4. VPN & UDP/QUIC Readiness (Which VPN works right now?)",
-                        "The internet uses two main roads: TCP (traditional) and UDP/QUIC (faster; used by calls, HTTP/3, WireGuard, Hysteria2, and TUIC).\n"
-                                + "• If UDP/QUIC is OPEN: WireGuard, Hysteria2, and TUIC can work well.\n"
-                                + "• If UDP/QUIC is BLOCKED: Switch to TCP-based VPNs (like VLESS Reality / XHTTP + TLS Fragment) on port 443."},
+                {"vpn", "VPN & UDP/QUIC Readiness (<0.1 MB)",
+                        "Checks RFC 9000 QUIC Initial on UDP/443 & DoQ 853, sequential TCP ports, and Exit IP."},
 
-                {"speed", "5. Smart Speedtest (1-Stream vs 4-Stream Throttling)",
-                        "Compares a single download connection against 4 parallel connections.\n"
-                                + "Some ISPs cap each individual connection to ~50% of your real line speed. If 1-Stream is under 70% of 4-Stream, single-connection throttling is active (videos/browsing feel slow even when multi-connection downloads are fast)."},
+                {"speed", "Smart Speedtest 1v4 (~6–11 MB)",
+                        "Compares 1-stream vs 4-stream active download speed (TTFB excluded on BOTH sides for accurate ratio). If 1-stream < 70% of 4-stream, per-flow throttling is active."},
 
-                {"export", "6. Offline HTML Report & IP Redaction",
-                        "Saves the full checkup as a clean offline HTML file in your Downloads folder (ready to view, print, or save as PDF). Turn on 'Redact IP' to hide your real IP address (e.g. 5.213.x.x) before sharing screenshots or reports."}
+                {"export", "Offline HTML/MD Report & Privacy",
+                        "Exports a self-contained HTML or Markdown report to Downloads. Both 'Redact IP' (masks to a.b.x.x) and 'Hide tested URLs' (replaces custom sites with Custom Site #1) default to ON."}
         };
     }
 
     private static String[][] getPersianSections() {
         return new String[][]{
+                {"flow_score", "تفاوت نمره Link Health و Flow Score",
+                        "چرا ممکن است سلامت خط ۶۰٪ باشد ولی سایت‌های پرعکس (مثل مانگا) خیلی کند باز شوند؟\n"
+                                + "• Link Health %: فقط پینگ، جیتر و پکت‌لاس درخواست‌های سبک HEAD را نشان می‌دهد.\n"
+                                + "• Flow Score %: سرعت واقعی، الگوی محدودسازی (Shaping)، نسبت تک‌جریانه به ۴جریانه، گیرکردن وسط دانلود، MTU و فاصله اینترنت داخلی با بین‌الملل را ترکیب می‌کند. با تغییر VPN/شبکه پاک می‌شود و بعد از ۲ ساعت کهنه (stale) علامت می‌خورد."},
+
+                {"verdict", "کارت نتیجه‌گیری مبتنی بر شواهد",
+                        "محتمل‌ترین علت کندی را همراه با میزان اطمینان (Low/Med/High) و شواهد عددی نشان می‌دهد.\n"
+                                + "• شلوغی را به دو نوع جدا تفکیک می‌کند: Local / Radio Congestion (هم داخلی و هم بین‌الملل ناپایدار یا داخلی خودش کند/پرنوسان) در برابر Intl Egress Choke (در حالت بدون VPN: اینترنت داخلی سالم و سریع اما چند مقصد خارجی مستقل همزمان کند/پرنوسان).\n"
+                                + "• صف‌شدن بسته‌ها تحت بار (Bufferbloat) و افت شدید یا خفگی مداوم در ساعت کم‌مصرف شب (۰۰ تا ۰۶) را نیز گزارش می‌دهد.\n"
+                                + "تست سمت کاربر نمی‌تواند نیت اپراتور را ثابت کند — بنابراین NetPulse فقط الگوهای قابل مشاهده را صادقانه گزارش می‌دهد."},
+
+                {"vpn_ab", "مقایسه دو مرحله‌ای VPN (A/B) — حدود ۶ تا ۱۰ مگابایت",
+                        "یک تست دو مرحله‌ای که با جابه‌جایی بین برنامه‌ها برای روشن/خاموش کردن VPN حفظ می‌شود:\n"
+                                + "• مرحله A وضعیت فعلی را ثبت می‌کند.\n"
+                                + "• VPN را روشن یا خاموش کنید (برنامه خودش تغییر را تشخیص می‌دهد) و مرحله B را اجرا کنید.\n"
+                                + "• اگر مستقیم حداقل ۲ برابر سریع‌تر از VPN بود → گلوگاه از VPN است (سرور شلوغ یا محدود شدن پروتکل/IP توسط اپراتور). اگر هر دو روی یک سقف پایین ثابت بودند → محدودیت از خط/اپراتور است."},
+
+                {"shaping", "منحنی تشخیص محدودسازی سرعت (Shaping) — حدود ۴ تا ۸ مگابایت",
+                        "تا ۱۰ ثانیه (حداکثر ۶ مگابایت) دانلود انجام می‌دهد و سرعت را هر ۲۵۰ میلی‌ثانیه رسم می‌کند.\n"
+                                + "• میله‌های فیروزه‌ای = شروع پرسرعت (Burst)، میله‌های نارنجی = سقف ثابت (Plateau)، خط‌چین = سقف تشخیص‌داده‌شده.\n"
+                                + "• افت شدید بعد از شروع سریع و قفل شدن روی یک سرعت ثابت، الگوی رایج rate-limit (token-bucket shaping) است."},
+
+                {"site", "تست سایت یا CDN واقعی — حدود ۱ تا ۲ مگابایت",
+                        "هر دامنه یا لینک تصویر کند را همزمان با کلادفلر مقایسه می‌کند (DNS جعلی، TTFB، دانلود ۵۱۲ کیلوبایت برای شکار stall و ۴ درخواست همزمان شبیه لود تصاویر مانگا).\n"
+                                + "• اگر کلادفلر سریع باشد ولی سایت شما کند یا گیر کند، مشکل از خود سایت/CDN یا محدودیت روی آن دامنه است."},
+
+                {"dom_intl", "مقایسه دانلود داخلی و بین‌الملل (~۶ مگابایت)",
+                        "سرعت دانلود واقعی و میزان نوسان (CV) از میرورهای تمیز ایرانی (قابل ویرایش در تنظیمات Advanced) را با ۳ مقصد خارجی مستقل (کلادفلر، OVH، دبیان/Fastly) و پینگ گوگل مقایسه می‌کند.\n"
+                                + "• به تفکیک شلوغی محلی/رادیویی از گلوگاه مسیر بین‌الملل (Intl Egress Choke) کمک می‌کند.\n"
+                                + "• محافظ VPN: وقتی VPN روشن است، ممکن است ترافیک داخلی هم از VPN رد شود؛ پس نتیجه‌گیری درباره اپراتور ایران انجام نمی‌شود."},
+
+                {"bufferbloat", "تست پینگ تحت بار / Bufferbloat (~۲ تا ۸ مگابایت)",
+                        "پینگ حالت بیکار (Idle) را با پینگ حین دانلود داخلی و حین دانلود بین‌الملل مقایسه می‌کند (درجه‌بندی A تا F).\n"
+                                + "• اگر دانلود داخلی پینگ را بالا ببرد (یا دانلود بین‌الملل روی پینگ داخلی اثر بگذارد) → صف محلی / مودم / رادیویی.\n"
+                                + "• اگر مسیر داخلی روان بماند اما دانلود بین‌الملل پینگ بین‌الملل را بالا ببرد → صف روی مسیر بین‌الملل.\n"
+                                + "• محافظ VPN: وقتی VPN روشن است، دانلود داخلی انجام نمی‌شود و فقط صف تونل VPN گزارش می‌گردد."},
+
+                {"mtu", "بررسی MTU و تکه‌تکه شدن بسته‌ها — کمتر از ۰.۳ مگابایت",
+                        "بررسی بدون روت برای کشف افت بسته‌های بزرگ داخل تونل VPN:\n"
+                                + "• لایه ۱: تست پله‌ای دانلود و آپلود HTTPS (۱ / ۶۴ / ۲۵۶ کیلوبایت).\n"
+                                + "• لایه ۲: ارسال بسته‌های UDP در سایزهای ۱۲۰۰ تا ۱۴۷۲ بایت (بهترین تلاش بدون روت)."},
+
+                {"baselines", "پایه مقایسه محلی (Baseline) — صفر بایت مصرف اضافه",
+                        "میانه و IQR پینگ و سرعت را به‌صورت ۱۰۰٪ محلی در گوشی بر اساس نوع شبکه، وضعیت VPN و ساعت روز (شب ۰۰–۰۶ / صبح / روز / عصر) نگه می‌دارد.\n"
+                                + "• اگر پینگ ۳ بار پشت‌سرهم بیش از ۲ برابر حالت همیشگی شما شود، هشدار آرام روی بنر نمایش می‌دهد.\n"
+                                + "• سرعت بین‌الملل را دقیقاً هم‌جنس (۱ جریان با ۱ جریان، ۴ جریان با ۴ جریان) با پایه همان ساعت و پایه کم‌مصرف شب (۰۰ تا ۰۶) مقایسه می‌کند تا افت شدید یا محدودیت مداوم شبانه را تشخیص دهد."},
+
                 {"quic", "برچسب «QUIC blocked» (HTTP/3) یعنی چه؟",
-                        "پروتکل QUIC (پایه HTTP/3) یک مسیر مدرن روی UDP است که برای سریع‌تر کردن وب‌گردی و ویدیو ساخته شده:\n"
-                                + "• مزایای اصلی: باز شدن سریع‌تر سایت‌ها، قفل نشدن کل صفحه هنگام گم شدن یک بسته (پکت‌لاس)، و قطع نشدن اتصال موقع جابه‌جایی بین Wi-Fi و 4G/5G.\n"
-                                + "• چرا در ایران اغلب بسته است؟ چون QUIC از همان ابتدا رمزنگاری شده و فیلتر کردن آن برای DPI سخت است؛ اپراتورها پورت UDP/443 را می‌بندند تا مرورگر به TCP برگردد و VPNهای مبتنی بر QUIC از کار بیفتند.\n"
-                                + "• اثر واقعی روی تجربه کاربری: روی Wi-Fi سالم حدود ۵ تا ۱۰٪، روی موبایل پرنوسان حدود ۱۵ تا ۳۰٪ روان‌تر شدن وب و ویدیو؛ و روی ابزارهای مبتنی بر TCP (مثل SSH، Codex CLI و agy) تقریباً ۰٪ اثر دارد.\n"
-                                + "• نمره سلامت تغییر نمی‌کند: NetPulse بابت این موضوع از نمره شما کم نمی‌کند و این برچسب فقط هنگام مسدود بودن QUIC ظاهر می‌شود."},
+                        "پروتکل QUIC (پایه HTTP/3) یک مسیر مدرن روی UDP است که وب‌گردی و ویدیو را روان‌تر می‌کند:\n"
+                                + "• در ایران اغلب UDP/443 بسته است تا DPI راحت‌تر عمل کند و VPNهای مبتنی بر QUIC محدود شوند.\n"
+                                + "• نمره Link Health بابت بسته بودن QUIC کم نمی‌شود."},
 
-                {"attribution", "۱. تفکیک سه‌لایه خطا (مشکل از مودم است یا اینترنت بین‌الملل؟)",
-                        "این تست همزمان ۳ لایه را بررسی می‌کند تا دقیق بفهمید مشکل کجاست:\n"
-                                + "• لایه ۱ (مودم/گیت‌وی): سلامت ارتباط گوشی با روتر یا Wi-Fi.\n"
-                                + "• لایه ۲ (اینترنت داخلی ایران): دسترسی به سایت‌های تمیز داخلی (آپارات، دیجی‌کالا، شاپرک).\n"
-                                + "• لایه ۳ (بین‌الملل): دسترسی به کلادفلر، گوگل و گیت‌هاب.\n"
-                                + "اگر لایه ۱ و ۲ سالم باشند ولی لایه ۳ خطا بدهد، آنتن و مودم شما سالم است و اختلال دقیقاً روی مسیر بین‌الملل است."},
+                {"attribution", "تفکیک سه‌لایه خطا (<۰.۱ مگابایت)",
+                        "همزمان ۳ لایه را بررسی می‌کند: روتر/مودم داخلی، سایت‌های داخلی ایران (آپارات/دیجی‌کالا/شاپرک) و بین‌الملل (کلادفلر/گوگل/گیت‌هاب)."},
 
-                {"dns", "۲. آزمایشگاه DNS و DNS رمزنگاری‌شده (بررسی دفترچه تلفن جعلی)",
-                        "DNS مثل دفترچه تلفن اینترنت است که اسم سایت را به آدرس عددی (IP) تبدیل می‌کند.\n"
-                                + "• دستکاری DNS: اپراتور عمداً آدرس بن‌بست جعلی (مثل 10.10.34.x) یا آدرس اجباری SafeSearch گوگل (216.239.38.120) برمی‌گرداند.\n"
-                                + "• تست DoH و DoT: بررسی می‌کند روی خط فعلی شما کدام DNS امن (Quad9، گوگل، ادگارد، کلادفلر) باز است تا دقیقاً همان را استفاده کنید."},
+                {"dns", "آزمایشگاه DNS و DNS رمزنگاری‌شده (<۰.۱ مگابایت)",
+                        "دستکاری DNS و SafeSearch اجباری گوگل را بررسی کرده و DoH بدون دامنه و DoT (پورت ۸۵۳) را تست می‌کند."},
 
-                {"dpi", "۳. تست DPI و قفل شدن دانلود وسط راه (چرا دانلودها گیر می‌کنند؟)",
-                        "سیستم فیلترینگ هوشمند (DPI) حتی بعد از باز شدن اتصال، محتوای عبور کرده را بررسی می‌کند:\n"
-                                + "• قطع در مرحله TLS/SNI: اتصال باز می‌شود ولی به محض ارسال نام سایت، وسط راه قطع می‌شود.\n"
-                                + "• قفل شدن وسط دانلود (۵۱۲ کیلوبایت): دانلود اولش شروع می‌شود ولی سر ۵، ۴۱ یا ۲۵۶ کیلوبایت منجمد می‌شود (مشکل معروف گیت‌هاب و Fastly). این تست ۵۱۲ کیلوبایت واقعی دانلود می‌کند تا این قفل شدن را شکار کند."},
+                {"dpi", "تست DPI و قفل شدن دانلود وسط راه (~۱.۵ مگابایت)",
+                        "قطع TLS/SNI و منجمد شدن دانلود ۵۱۲ کیلوبایت را در حدود ۵، ۴۱ و ۲۵۶ کیلوبایت شکار می‌کند."},
 
-                {"vpn", "۴. آمادگی VPN و تست UDP/QUIC (الان کدام VPN کار می‌کند؟)",
-                        "اینترنت دو مسیر اصلی دارد: TCP (معمولی) و UDP/QUIC (سریع‌تر؛ مخصوص تماس‌ها، HTTP/3 و VPNهای WireGuard، Hysteria2 و TUIC).\n"
-                                + "• اگر UDP/QUIC باز باشد: پروتکل‌های سریع مثل WireGuard و Hysteria2 معمولاً خوب کار می‌کنند.\n"
-                                + "• اگر UDP/QUIC بسته باشد: سراغ VPNهای مبتنی بر TCP (مثل VLESS Reality / XHTTP با Fragment) روی پورت 443 بروید."},
+                {"vpn", "آمادگی VPN و تست UDP/QUIC (<۰.۱ مگابایت)",
+                        "پاسخ QUIC روی UDP/443 و DoQ 853، پورت‌های متوالی TCP و Exit IP را بررسی می‌کند."},
 
-                {"speed", "۵. تست سرعت هوشمند (کشف محدودیت روی هر اتصال تکی)",
-                        "سرعت ۱ اتصال تکی را با ۴ اتصال همزمان مقایسه می‌کند.\n"
-                                + "بعضی اپراتورها سرعت هر اتصال تکی را به حدود نصف ظرفیت واقعی محدود می‌کنند. اگر سرعت ۱ اتصال کمتر از ۷۰٪ سرعت ۴ اتصال باشد، یعنی روی خط شما «محدودیت تک‌جریانه» فعال است (پخش ویدیو و مرورگر کند است، ولی دانلود منیجر سریع‌تر است)."},
+                {"speed", "تست سرعت هوشمند ۱ در برابر ۴ جریان (~۶ تا ۱۱ مگابایت)",
+                        "سرعت دانلود ۱ اتصال تکی و ۴ اتصال همزمان را (با حذف TTFB از هر دو طرف برای دقت کامل) مقایسه می‌کند. نسبت کمتر از ۷۰٪ نشان‌دهنده محدودیت تک‌جریانه است."},
 
-                {"export", "۶. خروجی گزارش HTML آفلاین و مخفی‌سازی IP",
-                        "نتیجه کل چکاپ را به‌صورت یک فایل HTML تمیز و آفلاین در پوشه Downloads ذخیره می‌کند (قابل چاپ یا تبدیل به PDF). با روشن کردن گزینه Redact IP، آدرس IP واقعی شما به‌صورت خودکار مخفی می‌شود (مثلاً 5.213.x.x) تا با خیال راحت قابل اشتراک‌گذاری باشد."}
+                {"export", "خروجی گزارش HTML / Markdown و حریم خصوصی",
+                        "گزارش کامل را به‌صورت آفلاین در Downloads ذخیره می‌کند. هر دو گزینه «Redact IP» (مخفی‌سازی IP) و «Hide URLs» (جایگزینی آدرس سایت با Custom Site #1) به‌صورت پیش‌فرض روشن هستند."}
         };
     }
 

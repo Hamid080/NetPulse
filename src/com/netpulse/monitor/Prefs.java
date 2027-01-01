@@ -31,6 +31,10 @@ public final class Prefs {
     public static final String SCREEN_OFF_60S = "60S";
     public static final String SCREEN_OFF_OFF = "OFF";
 
+    public static final String OUTAGE_MODE_BUZZ = "BUZZ";
+    public static final String OUTAGE_MODE_SOUND = "SOUND";
+    public static final String OUTAGE_MODE_BOTH = "BOTH";
+
     private static final String KEY_TARGET = "target";
     private static final String KEY_MODE = "mode";
     private static final String KEY_INTERVAL_SEC = "interval_sec";
@@ -52,6 +56,20 @@ public final class Prefs {
     private static final String KEY_AUTO_REFRESH_NET = "auto_refresh_network";
     private static final String KEY_PRO_SCREEN_OFF_MODE = "pro_screen_off_mode";
     private static final String KEY_LAST_UPDATE_CHECK = "last_update_check_ms";
+    private static final String KEY_REDACT_IP_DEFAULT = "diag_redact_ip";
+    private static final String KEY_HIDE_TESTED_URLS = "diag_hide_urls";
+    private static final String KEY_DOMESTIC_DL_URLS = "domestic_dl_urls";
+    private static final String KEY_SAVED_SITE_URLS = "saved_site_urls";
+    private static final String KEY_LAST_SITE_URL = "last_site_url";
+    private static final String KEY_OUTAGE_ALERT_ENABLED = "outage_alert_enabled";
+    private static final String KEY_OUTAGE_ALERT_MODE = "outage_alert_mode";
+
+    public static final List<String> DEFAULT_DOMESTIC_DL_URLS = Arrays.asList(
+            "https://mirror.arvancloud.ir/debian/ls-lR.gz",
+            "https://mirror.iranserver.com/ubuntu/ls-lR.gz",
+            "https://mirror.mobinhost.com/debian/ls-lR.gz",
+            "https://mirror.arvancloud.ir/ubuntu/ls-lR.gz"
+    );
 
     private Prefs() {}
 
@@ -260,7 +278,31 @@ public final class Prefs {
                 .putBoolean(KEY_PRO_SHOW_LOSS, true)
                 .putBoolean(KEY_AUTO_REFRESH_NET, true)
                 .putString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_OFF)
+                .putBoolean(KEY_OUTAGE_ALERT_ENABLED, true)
+                .putString(KEY_OUTAGE_ALERT_MODE, OUTAGE_MODE_BUZZ)
                 .apply();
+    }
+
+    public static boolean isOutageAlertEnabled(Context ctx) {
+        return sp(ctx).getBoolean(KEY_OUTAGE_ALERT_ENABLED, true);
+    }
+
+    public static void setOutageAlertEnabled(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_OUTAGE_ALERT_ENABLED, enabled).apply();
+    }
+
+    public static String getOutageAlertMode(Context ctx) {
+        String v = sp(ctx).getString(KEY_OUTAGE_ALERT_MODE, OUTAGE_MODE_BUZZ);
+        if (OUTAGE_MODE_BUZZ.equals(v) || OUTAGE_MODE_SOUND.equals(v) || OUTAGE_MODE_BOTH.equals(v)) {
+            return v;
+        }
+        return OUTAGE_MODE_BUZZ;
+    }
+
+    public static void setOutageAlertMode(Context ctx, String mode) {
+        String clean = (OUTAGE_MODE_SOUND.equals(mode) || OUTAGE_MODE_BOTH.equals(mode))
+                ? mode : OUTAGE_MODE_BUZZ;
+        sp(ctx).edit().putString(KEY_OUTAGE_ALERT_MODE, clean).apply();
     }
 
     public static boolean isAutoStart(Context ctx) {
@@ -321,5 +363,102 @@ public final class Prefs {
             count++;
         }
         sp(ctx).edit().putString(KEY_CUSTOM_TARGETS, sb.toString()).apply();
+    }
+
+    public static boolean isRedactIpDefault(Context ctx) {
+        return sp(ctx).getBoolean(KEY_REDACT_IP_DEFAULT, true);
+    }
+
+    public static void setRedactIpDefault(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_REDACT_IP_DEFAULT, enabled).apply();
+    }
+
+    public static boolean isHideTestedUrls(Context ctx) {
+        return sp(ctx).getBoolean(KEY_HIDE_TESTED_URLS, true);
+    }
+
+    public static void setHideTestedUrls(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_HIDE_TESTED_URLS, enabled).apply();
+    }
+
+    public static List<String> getDomesticDlUrls(Context ctx) {
+        String raw = sp(ctx).getString(KEY_DOMESTIC_DL_URLS, null);
+        if (raw == null || raw.trim().isEmpty()) {
+            return new ArrayList<>(DEFAULT_DOMESTIC_DL_URLS);
+        }
+        List<String> out = new ArrayList<>();
+        for (String line : raw.split("\n")) {
+            String t = line.trim();
+            if (!t.isEmpty() && (t.startsWith("https://") || t.startsWith("http://"))) {
+                out.add(t);
+            }
+        }
+        return out.isEmpty() ? new ArrayList<>(DEFAULT_DOMESTIC_DL_URLS) : out;
+    }
+
+    public static void setDomesticDlUrls(Context ctx, List<String> urls) {
+        if (urls == null || urls.isEmpty()) {
+            resetDomesticDlUrls(ctx);
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String u : urls) {
+            if (u == null) continue;
+            String t = u.trim();
+            if (t.isEmpty()) continue;
+            if (!t.startsWith("http://") && !t.startsWith("https://")) t = "https://" + t;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(t);
+        }
+        if (sb.length() == 0) {
+            resetDomesticDlUrls(ctx);
+        } else {
+            sp(ctx).edit().putString(KEY_DOMESTIC_DL_URLS, sb.toString()).apply();
+        }
+    }
+
+    public static void resetDomesticDlUrls(Context ctx) {
+        sp(ctx).edit().remove(KEY_DOMESTIC_DL_URLS).apply();
+    }
+
+    public static List<String> getSavedSiteUrls(Context ctx) {
+        String raw = sp(ctx).getString(KEY_SAVED_SITE_URLS, "");
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        if (raw != null && !raw.isEmpty()) {
+            for (String item : raw.split("\n")) {
+                String t = item.trim();
+                if (!t.isEmpty()) set.add(t);
+            }
+        }
+        return new ArrayList<>(set);
+    }
+
+    public static void addSavedSiteUrl(Context ctx, String url) {
+        String clean = url == null ? "" : url.trim();
+        if (clean.isEmpty()) return;
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        set.add(clean);
+        set.addAll(getSavedSiteUrls(ctx));
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (String s : set) {
+            if (count >= 10) break;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(s);
+            count++;
+        }
+        sp(ctx).edit().putString(KEY_SAVED_SITE_URLS, sb.toString()).putString(KEY_LAST_SITE_URL, clean).apply();
+    }
+
+    public static void clearSavedSiteUrls(Context ctx) {
+        sp(ctx).edit().remove(KEY_SAVED_SITE_URLS).remove(KEY_LAST_SITE_URL).apply();
+    }
+
+    public static String getLastSiteUrl(Context ctx) {
+        return sp(ctx).getString(KEY_LAST_SITE_URL, "");
+    }
+
+    public static void setLastSiteUrl(Context ctx, String url) {
+        sp(ctx).edit().putString(KEY_LAST_SITE_URL, url == null ? "" : url.trim()).apply();
     }
 }

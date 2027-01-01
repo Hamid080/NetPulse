@@ -51,17 +51,23 @@ public sealed class SparklineControl : Control
 
         float w = Width;
         float h = Height;
-        if (w <= 20 || h <= 20) return;
+        float s = Math.Max(0.75f, (DeviceDpi > 0 ? DeviceDpi : 96) / 96f);
+        if (w <= 20 * s || h <= 20 * s) return;
 
-        float padL = 44f, padR = 10f, padT = 10f, padB = 32f;
-        float chartW = Math.Max(1f, w - padL - padR);
-        float chartH = Math.Max(1f, h - padT - padB);
-
-        using var gridPen = new Pen(Color.FromArgb(0x1E, 0x29, 0x3B), 1f);
-        using var divPen = new Pen(Color.FromArgb(0x64, 0x74, 0x8B), 1.2f) { DashPattern = [4f, 4f] };
+        using var gridPen = new Pen(Color.FromArgb(0x1E, 0x29, 0x3B), Math.Max(1f, s));
+        using var divPen = new Pen(Color.FromArgb(0x64, 0x74, 0x8B), 1.2f * s) { DashPattern = [4f, 4f] };
         using var labelBrush = new SolidBrush(Color.FromArgb(0x64, 0x74, 0x8B));
         using var labelFont = new Font("Segoe UI", 8f);
         using var rangeFont = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+
+        float yLabelW = g.MeasureString("3000ms", labelFont).Width;
+        float xLabelH = g.MeasureString("now", labelFont).Height;
+        float padL = Math.Max(44f * s, yLabelW + 4f * s);
+        float padR = 10f * s;
+        float padT = 10f * s;
+        float padB = Math.Max(32f * s, xLabelH + 18f * s);
+        float chartW = Math.Max(1f, w - padL - padR);
+        float chartH = Math.Max(1f, h - padT - padB);
 
         if (_samples.Count == 0)
         {
@@ -70,9 +76,9 @@ public sealed class SparklineControl : Control
                 float y = padT + chartH * i / 2f;
                 g.DrawLine(gridPen, padL, y, w - padR, y);
                 int val = 200 - 100 * i;
-                g.DrawString($"{val}ms", labelFont, labelBrush, 2f, y - 6f);
+                g.DrawString($"{val}ms", labelFont, labelBrush, 2f * s, y - xLabelH * 0.45f);
             }
-            g.DrawString("Waiting for probes…", labelFont, labelBrush, padL + 10f, padT + chartH * 0.48f);
+            g.DrawString("Waiting for probes…", labelFont, labelBrush, padL + 10f * s, padT + chartH * 0.45f);
             return;
         }
 
@@ -102,11 +108,11 @@ public sealed class SparklineControl : Control
             float y = padT + chartH * i / 2f;
             g.DrawLine(gridPen, padL, y, w - padR, y);
             int val = maxMs - (maxMs * i / 2);
-            g.DrawString($"{val}ms", labelFont, labelBrush, 2f, y - 6f);
+            g.DrawString($"{val}ms", labelFont, labelBrush, 2f * s, y - xLabelH * 0.45f);
         }
 
         // Dynamic relative X-axis labels
-        float timeY = h - 14f;
+        float timeY = h - xLabelH - 1f * s;
         float nowX = w - padR;
         using var sfRight = new StringFormat { Alignment = StringAlignment.Far };
         using var sfCenter = new StringFormat { Alignment = StringAlignment.Center };
@@ -115,17 +121,18 @@ public sealed class SparklineControl : Control
 
         long spanSec = Math.Max(1L, spanMs / 1000L);
         long[] ticks = PickRelativeTicks(spanSec);
-        float lastLabelLeftX = nowX - 28f;
+        float nowW = g.MeasureString("now", labelFont).Width;
+        float lastLabelLeftX = nowX - Math.Max(28f * s, nowW + 4f * s);
         for (int t = ticks.Length - 1; t >= 0; t--)
         {
             long secAgo = ticks[t];
             if (secAgo * 1000L > spanMs) continue;
             float frac = 1f - (float)(secAgo * 1000L) / spanMs;
             float tx = padL + frac * chartW;
-            if (tx > lastLabelLeftX - 36f) continue;
+            if (tx > lastLabelLeftX - 36f * s) continue;
 
             string txt = FormatRelTick(secAgo);
-            if (tx < padL + 16f)
+            if (tx < padL + 16f * s)
                 g.DrawString(txt, labelFont, labelBrush, padL, timeY, sfLeft);
             else
                 g.DrawString(txt, labelFont, labelBrush, tx, timeY, sfCenter);
@@ -137,18 +144,19 @@ public sealed class SparklineControl : Control
         float[] tcpYs = new float[count];
         float[] realYs = new float[count];
 
-        using var tcpPen = new Pen(Color.FromArgb(0x38, 0xBD, 0xF8), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        using var realPen = new Pen(Color.FromArgb(0xF5, 0x9E, 0x0B), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var tcpPen = new Pen(Color.FromArgb(0x38, 0xBD, 0xF8), 2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var realPen = new Pen(Color.FromArgb(0xF5, 0x9E, 0x0B), 2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         using var tcpBrush = new SolidBrush(Color.FromArgb(0x38, 0xBD, 0xF8));
         using var realBrush = new SolidBrush(Color.FromArgb(0xF5, 0x9E, 0x0B));
         using var failBrush = new SolidBrush(Color.FromArgb(0xEF, 0x44, 0x44));
-        using var rangePen = new Pen(Color.FromArgb(0x22, 0xC5, 0x5E), 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var rangePen = new Pen(Color.FromArgb(0x22, 0xC5, 0x5E), 1.6f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         using var rangeBrush = new SolidBrush(Color.FromArgb(0x4A, 0xDE, 0x80));
 
         PointF? prevTcpPt = null;
         PointF? prevRealPt = null;
         long prevTs = -1;
         float prevX = padL;
+        float failR = 3f * s;
 
         for (int i = 0; i < count; i++)
         {
@@ -195,25 +203,27 @@ public sealed class SparklineControl : Control
 
             bool failed = (!r.TcpSuccess) || (r.RealAttempted && !r.RealSuccess) || r.DnsPoisoned;
             if (failed)
-                g.FillEllipse(failBrush, x - 3f, padT + 1f, 6f, 6f);
+                g.FillEllipse(failBrush, x - failR, padT + s, failR * 2f, failR * 2f);
 
             prevTs = r.TimestampMs;
             prevX = x;
         }
 
-        // Per-probe micro-dots (with 4px density guard)
+        // Per-probe micro-dots (with DPI-scaled density guard)
         float lastRealDotX = -1000f, lastTcpDotX = -1000f;
+        float dotR = 2f * s;
+        float dotGap = 4f * s;
         for (int i = 0; i < count; i++)
         {
             bool isEdge = (i == 0 || i == count - 1);
-            if (realYs[i] >= 0f && (isEdge || (xs[i] - lastRealDotX) >= 4f))
+            if (realYs[i] >= 0f && (isEdge || (xs[i] - lastRealDotX) >= dotGap))
             {
-                g.FillEllipse(realBrush, xs[i] - 2f, realYs[i] - 2f, 4f, 4f);
+                g.FillEllipse(realBrush, xs[i] - dotR, realYs[i] - dotR, dotR * 2f, dotR * 2f);
                 lastRealDotX = xs[i];
             }
-            if (tcpYs[i] >= 0f && (isEdge || (xs[i] - lastTcpDotX) >= 4f))
+            if (tcpYs[i] >= 0f && (isEdge || (xs[i] - lastTcpDotX) >= dotGap))
             {
-                g.FillEllipse(tcpBrush, xs[i] - 2f, tcpYs[i] - 2f, 4f, 4f);
+                g.FillEllipse(tcpBrush, xs[i] - dotR, tcpYs[i] - dotR, dotR * 2f, dotR * 2f);
                 lastTcpDotX = xs[i];
             }
         }
@@ -231,26 +241,27 @@ public sealed class SparklineControl : Control
             }
             float x1 = xs[startIdx];
             float x2 = xs[count - 1];
-            float bracketY = padT + chartH + 9f;
-            float tickH = 4f;
+            float bracketY = padT + chartH + 9f * s;
+            float tickH = 4f * s;
             string tag = $"{activeCount}p";
-            float tagW = g.MeasureString(tag, rangeFont).Width + 6f;
+            float tagW = g.MeasureString(tag, rangeFont).Width + 6f * s;
+            float tagH = g.MeasureString(tag, rangeFont).Height;
 
             g.DrawLine(rangePen, x1, bracketY - tickH, x1, bracketY);
             g.DrawLine(rangePen, x2, bracketY - tickH, x2, bracketY);
 
             float spanX = x2 - x1;
-            if (spanX >= tagW + 6f)
+            if (spanX >= tagW + 6f * s)
             {
                 float midX = (x1 + x2) * 0.5f;
                 g.DrawLine(rangePen, x1, bracketY, midX - tagW * 0.5f, bracketY);
                 g.DrawLine(rangePen, midX + tagW * 0.5f, bracketY, x2, bracketY);
-                g.DrawString(tag, rangeFont, rangeBrush, midX, bracketY - 6.5f, sfCenter);
+                g.DrawString(tag, rangeFont, rangeBrush, midX, bracketY - tagH * 0.5f, sfCenter);
             }
             else
             {
-                if (spanX > 1f) g.DrawLine(rangePen, x1, bracketY, x2, bracketY);
-                g.DrawString(tag, rangeFont, rangeBrush, Math.Max(padL + 20f, x1 - 4f), bracketY - 6.5f, sfRight);
+                if (spanX > s) g.DrawLine(rangePen, x1, bracketY, x2, bracketY);
+                g.DrawString(tag, rangeFont, rangeBrush, Math.Max(padL + 20f * s, x1 - 4f * s), bracketY - tagH * 0.5f, sfRight);
             }
         }
     }

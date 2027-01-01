@@ -2,7 +2,23 @@
 
 All notable changes to **NetPulse** are documented in this file.
 
-Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 2.9 → 3.0`).
+Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 3.0 → 3.7`).
+
+---
+
+## [v3.7] — 2027-01-01
+
+### Cross-Platform Release (Android + Windows + Linux)
+- **Android**:
+  - **Bottleneck Detection & Flow Score Sync**: Unified Flow Score % across Monitor and Diagnostics tabs with explicit `LIVE` / `HYBRID` / `SNAPSHOT` / `STALE` freshness badges, persisted diagnostic baseline across restarts, and live-probe dynamic adjustments for outages (`0%`), severe loss, and heavy latency spikes.
+  - **Flow Score Breakdown Dialog (EN / فارسی)**: Tapping Flow Score on either tab opens a dedicated bilingual breakdown showing every factor (Throughput, Shaping, 1v4 Ratio, Stalls/DPI/MTU/Queue, IR/Intl Gap, Live Probe Adjustment) with weight, raw value, sub-score, freshness tag, plain-language explanations, and quick actions (`Run Full Check` / `Shaping Only`).
+  - **Outage Alert (<5% for 30s)**: ON by default (`Buzz` mode) in both Normal and Advanced settings with selectable `Buzz`, `Sound` (loud ALARM stream audible even on silent/vibrate), or `Both` modes, `Test Alert` button, and high-priority dismissible notification with `Stop Alert`. Skips paused, warmup, and true No Network / Airplane mode states.
+  - Includes the full v4 bottleneck suite (Shaping/Plateau curve, VPN A/B Compare, Real-Site/CDN Probe, Domestic vs Intl DL, Bufferbloat, MTU check, Local Baselines, and Evidence Verdict engine).
+- **Windows**:
+  - **Fixed High-DPI & Resolution-Change UI Scrambling**: Added idempotent 96-DPI baseline layout scaling (`DpiLayout`), dynamic DPI scaling across `RoundedCard`, `ModernButton`, and `SparklineControl`, live `WM_DPICHANGED` + `DisplaySettingsChanged` handling, viewport-synced scrollable layout width, working-area bounds clamping, and responsive `DiagnosticHelpForm` header layout.
+  - Bumped Windows release version to `3.7` (Standalone & Lite `.exe`).
+- **Linux**:
+  - Bumped `linux/netpulse.py` to `3.7` for unified cross-platform release (`NetPulse-Linux-v3.7.py`).
 
 ---
 

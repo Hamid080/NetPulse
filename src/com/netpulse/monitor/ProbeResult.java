@@ -44,6 +44,7 @@ public final class ProbeResult {
     public final String errorDetail;
     public final long timestampMs;
     public final boolean sessionBreak;
+    public final String baselineDelta; // optional passive baseline deviation note
 
     public ProbeResult(
             String targetDisplay,
@@ -114,9 +115,10 @@ public final class ProbeResult {
         this.errorDetail = errorDetail;
         this.timestampMs = timestampMs;
         this.sessionBreak = false;
+        this.baselineDelta = "";
     }
 
-    private ProbeResult(ProbeResult src, long rxBps, long txBps, String transport, boolean sessionBreak) {
+    private ProbeResult(ProbeResult src, long rxBps, long txBps, String transport, boolean sessionBreak, String baselineDelta) {
         this.targetDisplay = src.targetDisplay;
         this.resolvedIp = src.resolvedIp;
         this.dnsPoisoned = src.dnsPoisoned;
@@ -151,14 +153,19 @@ public final class ProbeResult {
         this.errorDetail = src.errorDetail;
         this.timestampMs = src.timestampMs;
         this.sessionBreak = sessionBreak;
+        this.baselineDelta = baselineDelta != null ? baselineDelta : "";
     }
 
     public ProbeResult withSpeeds(long rxBps, long txBps, String transport) {
-        return new ProbeResult(this, rxBps, txBps, transport, this.sessionBreak);
+        return new ProbeResult(this, rxBps, txBps, transport, this.sessionBreak, this.baselineDelta);
     }
 
     public ProbeResult withSessionBreak(boolean isBreak) {
-        return new ProbeResult(this, this.rxBytesPerSec, this.txBytesPerSec, this.transportLabel, isBreak);
+        return new ProbeResult(this, this.rxBytesPerSec, this.txBytesPerSec, this.transportLabel, isBreak, this.baselineDelta);
+    }
+
+    public ProbeResult withBaselineDelta(String delta) {
+        return new ProbeResult(this, this.rxBytesPerSec, this.txBytesPerSec, this.transportLabel, this.sessionBreak, delta);
     }
 
     public int notifTcpMs(int avgCount) {

@@ -55,7 +55,7 @@ import javax.net.ssl.SSLSocketFactory;
  */
 public final class DiagnosticEngine {
 
-    public static final String USER_AGENT = "NetPulse/2.8";
+    public static final String USER_AGENT = "NetPulse/4.0";
     private static final int CONNECT_TIMEOUT_MS = 3500;
     private static final int READ_TIMEOUT_MS = 4500;
     private static final int QUIC_TIMEOUT_MS = 2200;
@@ -84,13 +84,210 @@ public final class DiagnosticEngine {
         public final long timestampMs;
         public final String transport;
         public final boolean redacted;
+        public final boolean hideUrls;
+        public final String verdictHeader;
         public final List<ModuleResult> modules;
 
         public FullReport(long timestampMs, String transport, boolean redacted, List<ModuleResult> modules) {
+            this(timestampMs, transport, redacted, true, "", modules);
+        }
+
+        public FullReport(long timestampMs, String transport, boolean redacted, boolean hideUrls,
+                          String verdictHeader, List<ModuleResult> modules) {
             this.timestampMs = timestampMs;
             this.transport = transport;
             this.redacted = redacted;
+            this.hideUrls = hideUrls;
+            this.verdictHeader = verdictHeader != null ? verdictHeader : "";
             this.modules = modules;
+        }
+    }
+
+    public static final class TransferResult {
+        public final double mbps;       // -1 if failed (TTFB-excluded active body transfer)
+        public final int avgTtfbMs;     // -1 if failed
+        public final long bytes;
+        public final double activeSec;
+        public final double bucketCv;   // -1 if < 3 250ms buckets
+
+        public TransferResult(double mbps, int avgTtfbMs, long bytes, double activeSec) {
+            this(mbps, avgTtfbMs, bytes, activeSec, -1.0);
+        }
+
+        public TransferResult(double mbps, int avgTtfbMs, long bytes, double activeSec, double bucketCv) {
+            this.mbps = mbps;
+            this.avgTtfbMs = avgTtfbMs;
+            this.bytes = bytes;
+            this.activeSec = activeSec;
+            this.bucketCv = bucketCv;
+        }
+    }
+
+    public static final class SpeedTestResult {
+        public final double singleMbps;
+        public final int singleTtfbMs;
+        public final double multiMbps;
+        public final int multiAvgTtfbMs;
+        public final int irRttMs;
+        public final int intlRttMs;
+        public final ModuleResult module;
+
+        public SpeedTestResult(double singleMbps, int singleTtfbMs, double multiMbps, int multiAvgTtfbMs,
+                               int irRttMs, int intlRttMs, ModuleResult module) {
+            this.singleMbps = singleMbps;
+            this.singleTtfbMs = singleTtfbMs;
+            this.multiMbps = multiMbps;
+            this.multiAvgTtfbMs = multiAvgTtfbMs;
+            this.irRttMs = irRttMs;
+            this.intlRttMs = intlRttMs;
+            this.module = module;
+        }
+    }
+
+    public static final class DomesticVsIntlResult {
+        public final boolean vpnOn;
+        public final double domesticMbps;
+        public final String domesticSource;
+        public final int domesticRttMs;
+        public final int domesticRttSpreadMs; // -1 if < 2 samples
+        public final double domesticCv;       // -1 if unavailable
+        public final double intlCfMbps;
+        public final double intlCfCv;         // -1 if unavailable
+        public final double intlAltMbps;
+        public final String intlAltSource;
+        public final double intlAltCv;        // -1 if unavailable
+        public final int intlOvhRttMs;        // -1 if not tested
+        public final double intlThirdMbps;    // Fastly/Debian 3rd unrelated intl target (-1 if failed/not tested)
+        public final String intlThirdSource;
+        public final double intlThirdCv;      // -1 if unavailable
+        public final boolean intlThirdAttempted;
+        public final int intlRttMs;           // Cloudflare RTT (-1 if failed/not tested)
+        public final int googleRttMs;         // Google gstatic RTT (-1 if not tested, 0 if failed)
+        public final ModuleResult module;
+
+        public DomesticVsIntlResult(boolean vpnOn, double domesticMbps, String domesticSource, int domesticRttMs,
+                                    double intlCfMbps, double intlAltMbps, String intlAltSource, int intlRttMs,
+                                    ModuleResult module) {
+            this(vpnOn, domesticMbps, domesticSource, domesticRttMs, -1, -1.0,
+                    intlCfMbps, -1.0, intlAltMbps, intlAltSource, -1.0, -1,
+                    -1.0, "", -1.0, false, intlRttMs, -1, module);
+        }
+
+        public DomesticVsIntlResult(boolean vpnOn, double domesticMbps, String domesticSource,
+                                    int domesticRttMs, int domesticRttSpreadMs, double domesticCv,
+                                    double intlCfMbps, double intlCfCv,
+                                    double intlAltMbps, String intlAltSource, double intlAltCv, int intlOvhRttMs,
+                                    double intlThirdMbps, String intlThirdSource, double intlThirdCv, boolean intlThirdAttempted,
+                                    int intlRttMs, int googleRttMs, ModuleResult module) {
+            this.vpnOn = vpnOn;
+            this.domesticMbps = domesticMbps;
+            this.domesticSource = domesticSource != null ? domesticSource : "";
+            this.domesticRttMs = domesticRttMs;
+            this.domesticRttSpreadMs = domesticRttSpreadMs;
+            this.domesticCv = domesticCv;
+            this.intlCfMbps = intlCfMbps;
+            this.intlCfCv = intlCfCv;
+            this.intlAltMbps = intlAltMbps;
+            this.intlAltSource = intlAltSource != null ? intlAltSource : "";
+            this.intlAltCv = intlAltCv;
+            this.intlOvhRttMs = intlOvhRttMs;
+            this.intlThirdMbps = intlThirdMbps;
+            this.intlThirdSource = intlThirdSource != null ? intlThirdSource : "";
+            this.intlThirdCv = intlThirdCv;
+            this.intlThirdAttempted = intlThirdAttempted;
+            this.intlRttMs = intlRttMs;
+            this.googleRttMs = googleRttMs;
+            this.module = module;
+        }
+
+        public double intlBestMbps() {
+            double best = Math.max(intlCfMbps, intlAltMbps);
+            if (intlThirdAttempted) best = Math.max(best, intlThirdMbps);
+            return best;
+        }
+
+        public boolean isDomesticSlowOrUnstable() {
+            return (domesticMbps > 0 && domesticMbps < 2.5)
+                    || (domesticRttMs >= 250)
+                    || (domesticCv >= 0.35)
+                    || (domesticRttSpreadMs >= 120);
+        }
+
+        public boolean isDomesticFastAndClean() {
+            return !vpnOn
+                    && domesticMbps >= 4.0
+                    && (domesticRttMs <= 0 || domesticRttMs < 180)
+                    && (domesticCv < 0 || domesticCv < 0.30)
+                    && (domesticRttSpreadMs < 0 || domesticRttSpreadMs < 100);
+        }
+
+        /** Counts unrelated international targets (Cloudflare, OVH, Fastly/Debian, Google RTT) that look degraded. */
+        public int countDegradedIntlTargets() {
+            int count = 0;
+            if (isTargetDegraded(intlCfMbps, intlCfCv, intlRttMs, domesticMbps, domesticRttMs)) {
+                count++;
+            }
+            if (isTargetDegraded(intlAltMbps, intlAltCv, intlOvhRttMs, domesticMbps, domesticRttMs)) {
+                count++;
+            }
+            if (intlThirdAttempted && isTargetDegraded(intlThirdMbps, intlThirdCv, -1, domesticMbps, domesticRttMs)) {
+                count++;
+            }
+            if (googleRttMs == 0 || (googleRttMs > 0 && isTlsHeadRttDegraded(googleRttMs, domesticRttMs))) {
+                count++;
+            }
+            return count;
+        }
+
+        public int countTestedIntlTargets() {
+            int n = 2; // Cloudflare + OVH
+            if (intlThirdAttempted) n++;
+            if (googleRttMs >= 0) n++;
+            return n;
+        }
+
+        public List<String> describeDegradedIntlTargets() {
+            List<String> out = new ArrayList<>();
+            if (isTargetDegraded(intlCfMbps, intlCfCv, intlRttMs, domesticMbps, domesticRttMs)) {
+                out.add(fmtTarget("Cloudflare", intlCfMbps, intlCfCv, intlRttMs));
+            }
+            if (isTargetDegraded(intlAltMbps, intlAltCv, intlOvhRttMs, domesticMbps, domesticRttMs)) {
+                out.add(fmtTarget("OVH", intlAltMbps, intlAltCv, intlOvhRttMs));
+            }
+            if (intlThirdAttempted && isTargetDegraded(intlThirdMbps, intlThirdCv, -1, domesticMbps, domesticRttMs)) {
+                out.add(fmtTarget("Debian/Fastly", intlThirdMbps, intlThirdCv, -1));
+            }
+            if (googleRttMs == 0) {
+                out.add("Google FAIL");
+            } else if (googleRttMs > 0 && isTlsHeadRttDegraded(googleRttMs, domesticRttMs)) {
+                out.add("Google " + googleRttMs + "ms");
+            }
+            return out;
+        }
+
+        private static boolean isTlsHeadRttDegraded(int rttMs, int domRttMs) {
+            if (rttMs <= 0) return false;
+            // quickTlsHeadMs includes TCP + TLS + HTTP HEAD (~3 RTTs), so avoid flagging healthy 300-450ms EU links
+            int floor = domRttMs > 0 ? Math.max(850, domRttMs * 4) : 850;
+            return rttMs >= floor;
+        }
+
+        private static boolean isTargetDegraded(double mbps, double cv, int rttMs, double domMbps, int domRttMs) {
+            if (mbps <= 0) return true;
+            if (mbps < 2.5) return true;
+            // Only apply domestic/intl ratio gap when intl is genuinely slow (< 8 Mbps), not healthy EU TLS on 100M IR fiber
+            if (mbps < 8.0 && domMbps >= 4.0 && (domMbps / mbps) >= 2.2) return true;
+            if (cv >= 0.35) return true;
+            if (isTlsHeadRttDegraded(rttMs, domRttMs)) return true;
+            return false;
+        }
+
+        private static String fmtTarget(String name, double mbps, double cv, int rttMs) {
+            if (mbps <= 0) return name + " FAIL";
+            StringBuilder s = new StringBuilder(name).append(' ').append(String.format(Locale.US, "%.1fM", mbps));
+            if (cv >= 0.35) s.append(String.format(Locale.US, " CV%.0f%%", cv * 100.0));
+            if (rttMs > 0) s.append(' ').append(rttMs).append("ms");
+            return s.toString();
         }
     }
 
@@ -425,52 +622,236 @@ public final class DiagnosticEngine {
     }
 
     // -------------------------------------------------------------------------
-    // 5. SMART SPEEDTEST (Domestic vs Intl + 1-Stream vs 4-Stream Throttling)
+    // 5. SMART SPEEDTEST (1-Stream vs 4-Stream — TTFB-Excluded Timing Fix)
     // -------------------------------------------------------------------------
 
     public static ModuleResult runSmartSpeedTest(AtomicBoolean cancel) {
+        return runSmartSpeedTestDetailed(cancel).module;
+    }
+
+    public static SpeedTestResult runSmartSpeedTestDetailed(AtomicBoolean cancel) {
         long t0 = System.nanoTime();
         StringBuilder sb = new StringBuilder();
 
-        // A. Single-stream International (3 MB cap, max 8s)
-        double singleMbps = measureDownloadMbps("https://speed.cloudflare.com/__down?bytes=3145728", 3 * 1024 * 1024, 8000, cancel);
-        if (isCancelled(cancel)) return cancelledResult("speed", "Smart Speedtest", t0);
+        // A. Single-stream International (3 MB cap, max 8s, TTFB-excluded active transfer)
+        TransferResult single = measureDownloadDetailed("https://speed.cloudflare.com/__down?bytes=3145728",
+                3 * 1024 * 1024, 8000, false, cancel);
+        if (isCancelled(cancel)) {
+            return new SpeedTestResult(-1, -1, -1, -1, -1, -1, cancelledResult("speed", "Smart Speedtest", t0));
+        }
 
-        // B. 4-Stream Parallel International (4 x 2 MB = 8 MB cap, max 9s)
-        double multiMbps = measureMultiStreamMbps("https://speed.cloudflare.com/__down?bytes=2097152", 4, 2 * 1024 * 1024, 9000, cancel);
-        if (isCancelled(cancel)) return cancelledResult("speed", "Smart Speedtest", t0);
+        // B. 4-Stream Parallel International (4 x 2 MB = 8 MB cap, max 9s, TTFB-excluded active transfer)
+        TransferResult multi = measureMultiStreamDetailed("https://speed.cloudflare.com/__down?bytes=2097152",
+                4, 2 * 1024 * 1024, 9000, cancel);
+        if (isCancelled(cancel)) {
+            return new SpeedTestResult(single.mbps, single.avgTtfbMs, -1, -1, -1, -1,
+                    cancelledResult("speed", "Smart Speedtest", t0));
+        }
 
-        // C. Domestic Iran baseline (RTT + quick download from clean IR endpoint)
+        // C. Quick RTT reference (use Domestic vs Intl DL module for bounded IR throughput)
         int irRtt = quickTlsHeadMs("www.aparat.com", 443, 3000);
         int intlRtt = quickTlsHeadMs("cp.cloudflare.com", 443, 3500);
 
-        sb.append(String.format(Locale.US, "Intl 1-Stream DL : %s\n", singleMbps > 0 ? String.format(Locale.US, "%.2f Mbps (%.2f MB/s)", singleMbps, singleMbps / 8.0) : "FAIL"));
-        sb.append(String.format(Locale.US, "Intl 4-Stream DL : %s\n", multiMbps > 0 ? String.format(Locale.US, "%.2f Mbps (%.2f MB/s)", multiMbps, multiMbps / 8.0) : "FAIL"));
+        sb.append(String.format(Locale.US, "Intl 1-Stream DL : %s\n",
+                single.mbps > 0 ? String.format(Locale.US, "%.2f Mbps (%.2f MB/s, TTFB %dms)",
+                        single.mbps, single.mbps / 8.0, Math.max(0, single.avgTtfbMs)) : "FAIL"));
+        sb.append(String.format(Locale.US, "Intl 4-Stream DL : %s\n",
+                multi.mbps > 0 ? String.format(Locale.US, "%.2f Mbps (%.2f MB/s, avg TTFB %dms)",
+                        multi.mbps, multi.mbps / 8.0, Math.max(0, multi.avgTtfbMs)) : "FAIL"));
         sb.append(String.format(Locale.US, "Domestic IR RTT  : %s\n", irRtt > 0 ? (irRtt + " ms (aparat.com)") : "N/A"));
         sb.append(String.format(Locale.US, "International RTT: %s\n", intlRtt > 0 ? (intlRtt + " ms (cloudflare)") : "FAIL"));
+        sb.append("Timing Mode      : Active body transfer (TTFB excluded on BOTH 1v4)\n");
 
         String status;
         String headline;
-        if (singleMbps <= 0 && multiMbps <= 0) {
+        if (single.mbps <= 0 && multi.mbps <= 0) {
             status = "FAIL";
             headline = "International download failed (blocked or offline)";
-        } else if (multiMbps > 1.5 && singleMbps > 0) {
-            double ratio = (singleMbps / multiMbps) * 100.0;
+        } else if (multi.mbps > 1.5 && single.mbps > 0) {
+            double ratio = (single.mbps / multi.mbps) * 100.0;
             sb.append(String.format(Locale.US, "Single/Multi Ratio: %.0f%%\n", ratio));
             if (ratio < 70.0) {
                 status = "WARN";
-                headline = String.format(Locale.US, "Single-stream throttling (%.1f vs %.1f Mbps, %.0f%%)", singleMbps, multiMbps, ratio);
-                sb.append("\nNote: Single connection is capped below 70% of multi-stream capacity (common ISP per-flow throttling).");
+                headline = String.format(Locale.US, "Per-flow throttling (%.1f vs %.1f Mbps, %.0f%%)",
+                        single.mbps, multi.mbps, ratio);
+                sb.append("\nNote: Single connection is capped below 70% of 4-stream active capacity (per-flow throttling).");
             } else {
                 status = "OK";
-                headline = String.format(Locale.US, "Clean throughput (%.1f Mbps 1-stream • %.1f Mbps 4-stream)", singleMbps, multiMbps);
+                headline = String.format(Locale.US, "Clean throughput (%.1f Mbps 1-stream • %.1f Mbps 4-stream)",
+                        single.mbps, multi.mbps);
             }
         } else {
-            status = singleMbps >= 2.0 ? "OK" : "WARN";
-            headline = String.format(Locale.US, "Intl DL: %.2f Mbps (1-stream)", Math.max(singleMbps, multiMbps));
+            status = single.mbps >= 2.0 ? "OK" : "WARN";
+            headline = String.format(Locale.US, "Intl DL: %.2f Mbps", Math.max(single.mbps, multi.mbps));
         }
 
-        return new ModuleResult("speed", "Smart Speedtest (1 vs 4 Stream)", status, headline, sb.toString().trim(), elapsed(t0));
+        ModuleResult mr = new ModuleResult("speed", "Smart Speedtest (1 vs 4 Stream)",
+                status, headline, sb.toString().trim(), elapsed(t0));
+        return new SpeedTestResult(single.mbps, single.avgTtfbMs, multi.mbps, multi.avgTtfbMs, irRtt, intlRtt, mr);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5b. DOMESTIC IR vs INTERNATIONAL THROUGHPUT (Bounded DL + VPN Guardrail)
+    // -------------------------------------------------------------------------
+
+    public static DomesticVsIntlResult runDomesticVsIntl(Context ctx, AtomicBoolean cancel) {
+        long t0 = System.nanoTime();
+        String transport = NetworkProber.detectTransport(ctx);
+        boolean vpnOn = transport.contains("VPN");
+
+        // A. Domestic IR bounded download (2 MB Range, max 5s) using editable mirror list
+        List<String> irUrls = Prefs.getDomesticDlUrls(ctx);
+        double domMbps = -1;
+        double domCv = -1;
+        String domSource = "None";
+        for (String url : irUrls) {
+            if (isCancelled(cancel)) break;
+            TransferResult tr = measureDownloadDetailed(url, 2 * 1024 * 1024, 5000, true, cancel);
+            if (tr.mbps > 0 && tr.bytes >= 64 * 1024) {
+                domMbps = tr.mbps;
+                domCv = tr.bucketCv;
+                domSource = extractHostSafe(url);
+                break;
+            }
+        }
+        // Two quick domestic RTT samples to detect local RTT instability / spread
+        int domRtt1 = quickTlsHeadMs("www.aparat.com", 443, 3000);
+        int domRtt2 = isCancelled(cancel) ? -1 : quickTlsHeadMs("www.aparat.com", 443, 3000);
+        int domRtt;
+        int domRttSpread = -1;
+        if (domRtt1 > 0 && domRtt2 > 0) {
+            domRtt = Math.min(domRtt1, domRtt2);
+            domRttSpread = Math.abs(domRtt1 - domRtt2);
+        } else {
+            domRtt = Math.max(domRtt1, domRtt2);
+        }
+        if (isCancelled(cancel)) {
+            return new DomesticVsIntlResult(vpnOn, domMbps, domSource, domRtt, domRttSpread, domCv,
+                    -1, -1, -1, "", -1, -1, -1, "", -1, false, -1, -1,
+                    cancelledResult("dom_intl", "Domestic vs Intl DL", t0));
+        }
+
+        // B. International Primary (Cloudflare 2 MB, max 6s)
+        TransferResult intlCf = measureDownloadDetailed("https://speed.cloudflare.com/__down?bytes=2097152",
+                2 * 1024 * 1024, 6000, false, cancel);
+        if (isCancelled(cancel)) {
+            return new DomesticVsIntlResult(vpnOn, domMbps, domSource, domRtt, domRttSpread, domCv,
+                    intlCf.mbps, intlCf.bucketCv, -1, "", -1, -1, -1, "", -1, false, -1, -1,
+                    cancelledResult("dom_intl", "Domestic vs Intl DL", t0));
+        }
+
+        // C. Secondary Foreign Fallback (OVH 2 MB Range, max 6s — confirms not just Cloudflare edge congestion)
+        TransferResult intlAlt = measureDownloadDetailed("https://proof.ovh.net/files/10Mb.dat",
+                2 * 1024 * 1024, 6000, true, cancel);
+        if (isCancelled(cancel)) {
+            return new DomesticVsIntlResult(vpnOn, domMbps, domSource, domRtt, domRttSpread, domCv,
+                    intlCf.mbps, intlCf.bucketCv, intlAlt.mbps, "proof.ovh.net", intlAlt.bucketCv, -1,
+                    -1, "", -1, false, -1, -1,
+                    cancelledResult("dom_intl", "Domestic vs Intl DL", t0));
+        }
+
+        // D. Third unrelated international target (Fastly/Debian 1 MB Range, max 5s)
+        TransferResult intlThird = measureDownloadDetailed("https://deb.debian.org/debian/ls-lR.gz",
+                1024 * 1024, 5000, true, cancel);
+        if (isCancelled(cancel)) {
+            return new DomesticVsIntlResult(vpnOn, domMbps, domSource, domRtt, domRttSpread, domCv,
+                    intlCf.mbps, intlCf.bucketCv, intlAlt.mbps, "proof.ovh.net", intlAlt.bucketCv, -1,
+                    intlThird.mbps, "deb.debian.org", intlThird.bucketCv, true, -1, -1,
+                    cancelledResult("dom_intl", "Domestic vs Intl DL", t0));
+        }
+
+        // E. Unrelated international RTT checks (Cloudflare, OVH, Google gstatic)
+        int intlCfRtt = quickTlsHeadMs("cp.cloudflare.com", 443, 3500);
+        int intlOvhRtt = isCancelled(cancel) ? -1 : quickTlsHeadMs("proof.ovh.net", 443, 3500);
+        int googleRttRaw = isCancelled(cancel) ? -1 : quickTlsHeadMs("www.gstatic.com", 443, 3500);
+        int googleRtt = isCancelled(cancel) ? -1 : (googleRttRaw > 0 ? googleRttRaw : 0);
+
+        if (isCancelled(cancel)) {
+            return new DomesticVsIntlResult(vpnOn, domMbps, domSource, domRtt, domRttSpread, domCv,
+                    intlCf.mbps, intlCf.bucketCv, intlAlt.mbps, "proof.ovh.net", intlAlt.bucketCv, intlOvhRtt,
+                    intlThird.mbps, "deb.debian.org", intlThird.bucketCv, true, intlCfRtt, googleRtt,
+                    cancelledResult("dom_intl", "Domestic vs Intl DL", t0));
+        }
+
+        DomesticVsIntlResult provisional = new DomesticVsIntlResult(
+                vpnOn, domMbps, domSource, domRtt, domRttSpread, domCv,
+                intlCf.mbps, intlCf.bucketCv, intlAlt.mbps, "proof.ovh.net", intlAlt.bucketCv, intlOvhRtt,
+                intlThird.mbps, "deb.debian.org", intlThird.bucketCv, true, intlCfRtt, googleRtt, null);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Transport        : ").append(transport).append('\n');
+        if (vpnOn) {
+            sb.append("VPN Guardrail    : ACTIVE — domestic mirror may route via VPN exit (skip IR attribution)\n");
+        }
+        sb.append(String.format(Locale.US, "Domestic IR DL   : %s\n",
+                domMbps > 0 ? String.format(Locale.US, "%.2f Mbps (%s%s)", domMbps, domSource,
+                        domCv >= 0 ? String.format(Locale.US, ", CV %.0f%%", domCv * 100.0) : "")
+                        : "FAIL (all IR mirrors failed)"));
+        sb.append(String.format(Locale.US, "Domestic IR RTT  : %s\n",
+                domRtt > 0 ? (domRtt + " ms" + (domRttSpread >= 0 ? (" (spread " + domRttSpread + "ms)") : "")) : "N/A"));
+        sb.append(String.format(Locale.US, "Intl Cloudflare  : %s\n",
+                intlCf.mbps > 0 ? String.format(Locale.US, "%.2f Mbps (TTFB %dms%s)",
+                        intlCf.mbps, Math.max(0, intlCf.avgTtfbMs),
+                        intlCf.bucketCv >= 0 ? String.format(Locale.US, ", CV %.0f%%", intlCf.bucketCv * 100.0) : "")
+                        : "FAIL"));
+        sb.append(String.format(Locale.US, "Intl OVH (alt)   : %s\n",
+                intlAlt.mbps > 0 ? String.format(Locale.US, "%.2f Mbps (TTFB %dms%s)",
+                        intlAlt.mbps, Math.max(0, intlAlt.avgTtfbMs),
+                        intlAlt.bucketCv >= 0 ? String.format(Locale.US, ", CV %.0f%%", intlAlt.bucketCv * 100.0) : "")
+                        : "FAIL"));
+        sb.append(String.format(Locale.US, "Intl Debian/Fst  : %s\n",
+                intlThird.mbps > 0 ? String.format(Locale.US, "%.2f Mbps (TTFB %dms%s)",
+                        intlThird.mbps, Math.max(0, intlThird.avgTtfbMs),
+                        intlThird.bucketCv >= 0 ? String.format(Locale.US, ", CV %.0f%%", intlThird.bucketCv * 100.0) : "")
+                        : "FAIL"));
+        sb.append(String.format(Locale.US, "Intl RTTs        : CF %s · OVH %s · Google %s\n",
+                intlCfRtt > 0 ? (intlCfRtt + "ms") : "FAIL",
+                intlOvhRtt > 0 ? (intlOvhRtt + "ms") : "FAIL",
+                googleRtt > 0 ? (googleRtt + "ms") : "FAIL"));
+
+        double intlBest = provisional.intlBestMbps();
+        int degradedIntl = provisional.countDegradedIntlTargets();
+        int testedIntl = provisional.countTestedIntlTargets();
+        String status;
+        String headline;
+        if (vpnOn) {
+            status = intlBest > 0 ? "INFO" : "FAIL";
+            headline = intlBest > 0
+                    ? String.format(Locale.US, "Routed via VPN (IR %.1f · Intl %.1f Mbps — skip IR attribution)", Math.max(0, domMbps), intlBest)
+                    : "International DL failed via VPN";
+        } else if (domMbps > 4.0 && intlBest > 0 && intlBest < 10.0 && (domMbps / intlBest) >= 3.0) {
+            double gap = domMbps / intlBest;
+            status = "WARN";
+            headline = String.format(Locale.US, "Large IR vs Intl gap: IR %.1f vs Intl %.1f Mbps (%.1f×)", domMbps, intlBest, gap);
+            sb.append("\nNote: Domestic mirror is ≥3× faster than unrelated international targets — international egress is likely throttled or choked.");
+        } else if (provisional.isDomesticFastAndClean() && degradedIntl >= 2) {
+            status = "WARN";
+            headline = String.format(Locale.US, "Intl egress choke signature (IR %.1fM clean, %d/%d intl targets degraded)",
+                    domMbps, degradedIntl, testedIntl);
+            sb.append("\nNote: Domestic IR stayed fast and clean while multiple unrelated international targets were simultaneously slow, wavy, or high-RTT.");
+        } else if (domMbps > 2.0 && intlBest <= 0) {
+            status = "FAIL";
+            headline = String.format(Locale.US, "Domestic IR OK (%.1f Mbps) but Intl blocked/failed", domMbps);
+        } else if (provisional.isDomesticSlowOrUnstable()) {
+            status = "WARN";
+            headline = String.format(Locale.US, "Domestic IR slow/unstable (%.1fM, RTT %dms) — local/radio issue likely",
+                    Math.max(0, domMbps), Math.max(0, domRtt));
+        } else if (domMbps <= 0 && intlBest > 0) {
+            status = "INFO";
+            headline = String.format(Locale.US, "Intl OK (%.1f Mbps) · IR mirror unavailable", intlBest);
+        } else if (intlBest > 0) {
+            status = "OK";
+            headline = String.format(Locale.US, "Balanced path (IR %.1f • Intl %.1f Mbps)", Math.max(0, domMbps), intlBest);
+        } else {
+            status = "FAIL";
+            headline = "Both domestic and international downloads failed";
+        }
+
+        ModuleResult mr = new ModuleResult("dom_intl", "Domestic vs Intl DL", status, headline, sb.toString().trim(), elapsed(t0));
+        return new DomesticVsIntlResult(
+                vpnOn, domMbps, domSource, domRtt, domRttSpread, domCv,
+                intlCf.mbps, intlCf.bucketCv, intlAlt.mbps, "proof.ovh.net", intlAlt.bucketCv, intlOvhRtt,
+                intlThird.mbps, "deb.debian.org", intlThird.bucketCv, true, intlCfRtt, googleRtt, mr);
     }
 
     // -------------------------------------------------------------------------
@@ -507,12 +888,18 @@ public final class DiagnosticEngine {
         h.append("<h1>NetPulse Network Diagnostic Report</h1>");
         h.append("<div class=\"meta\">Time: ").append(escHtml(when))
                 .append(" &bull; Network: ").append(escHtml(report.transport))
-                .append(" &bull; Privacy Redaction: ").append(report.redacted ? "ON" : "OFF").append("</div>");
+                .append(" &bull; Redact IP: ").append(report.redacted ? "ON" : "OFF")
+                .append(" &bull; Hide URLs: ").append(report.hideUrls ? "ON" : "OFF").append("</div>");
         h.append("<div class=\"pills\">");
         h.append("<span class=\"pill p-ok\">OK: ").append(ok).append("</span>");
         h.append("<span class=\"pill p-warn\">WARN: ").append(warn).append("</span>");
         h.append("<span class=\"pill p-fail\">FAIL: ").append(fail).append("</span>");
-        h.append("</div></div>");
+        h.append("</div>");
+        if (report.verdictHeader != null && !report.verdictHeader.isEmpty()) {
+            h.append("<div style=\"margin-top:12px;padding:10px 12px;background:#0f172a;border:1px solid #38bdf8;border-radius:10px;font-size:13px;color:#e2e8f0;white-space:pre-line\"><strong>Verdict:</strong> ")
+                    .append(escHtml(report.verdictHeader)).append("</div>");
+        }
+        h.append("</div>");
 
         for (ModuleResult m : report.modules) {
             String cls = "OK".equals(m.status) ? "p-ok" : ("WARN".equals(m.status) ? "p-warn" : ("FAIL".equals(m.status) ? "p-fail" : "p-info"));
@@ -542,6 +929,64 @@ public final class DiagnosticEngine {
             ContentResolver cr = ctx.getContentResolver();
             Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
             if (uri == null) throw new Exception("Could not create HTML file in Downloads");
+            try (OutputStream os = cr.openOutputStream(uri)) {
+                if (os == null) throw new Exception("Could not open Downloads stream");
+                os.write(bytes);
+                os.flush();
+            }
+            return "Downloads/" + filename;
+        } else {
+            File dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = ctx.getFilesDir();
+            if (!dir.exists()) dir.mkdirs();
+            File out = new File(dir, filename);
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(bytes);
+                fos.flush();
+            }
+            return out.getAbsolutePath();
+        }
+    }
+
+    public static String buildMarkdownReport(FullReport report) {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss z", Locale.US);
+        fmt.setTimeZone(TimeZone.getDefault());
+        String when = fmt.format(new Date(report.timestampMs));
+        StringBuilder sb = new StringBuilder(2048);
+        sb.append("# NetPulse v4.0 Diagnostic Report\n\n");
+        sb.append("- **Time:** ").append(when).append('\n');
+        sb.append("- **Network:** ").append(report.transport).append('\n');
+        sb.append("- **Redact IP:** ").append(report.redacted ? "ON" : "OFF").append('\n');
+        sb.append("- **Hide tested URLs:** ").append(report.hideUrls ? "ON" : "OFF").append("\n\n");
+        if (report.verdictHeader != null && !report.verdictHeader.isEmpty()) {
+            sb.append("## Verdict Summary\n\n");
+            sb.append(report.verdictHeader).append("\n\n");
+        }
+        for (ModuleResult m : report.modules) {
+            sb.append("## ").append(m.title).append(" — `").append(m.status).append("` (").append(m.elapsedMs).append(" ms)\n\n");
+            sb.append("**").append(m.headline).append("**\n\n");
+            if (m.details != null && !m.details.isEmpty()) {
+                sb.append("```\n").append(m.details).append("\n```\n\n");
+            }
+        }
+        sb.append("_Generated offline by NetPulse (100% local)_\n");
+        return sb.toString();
+    }
+
+    public static String exportMarkdownToDownloads(Context ctx, FullReport report) throws Exception {
+        SimpleDateFormat fnFmt = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US);
+        fnFmt.setTimeZone(TimeZone.getDefault());
+        String filename = "NetPulse-diag-" + fnFmt.format(new Date(report.timestampMs)) + ".md";
+        byte[] bytes = buildMarkdownReport(report).getBytes(StandardCharsets.UTF_8);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+            cv.put(MediaStore.Downloads.MIME_TYPE, "text/markdown");
+            cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            ContentResolver cr = ctx.getContentResolver();
+            Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) throw new Exception("Could not create Markdown file in Downloads");
             try (OutputStream os = cr.openOutputStream(uri)) {
                 if (os == null) throw new Exception("Could not open Downloads stream");
                 os.write(bytes);
@@ -872,84 +1317,181 @@ public final class DiagnosticEngine {
         }
     }
 
-    private static double measureDownloadMbps(String urlStr, int maxBytes, int maxMs, AtomicBoolean cancel) {
+    /** TTFB-excluded active body transfer speed measurement for fair 1v4 comparisons. */
+    public static TransferResult measureDownloadDetailed(String urlStr, int maxBytes, int maxMs, boolean useRange, AtomicBoolean cancel) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", USER_AGENT);
-            if (conn.getResponseCode() != 200) return -1;
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            if (useRange) {
+                conn.setRequestProperty("Range", "bytes=0-" + (maxBytes - 1));
+            }
+            long tReq = System.nanoTime();
+            int code = conn.getResponseCode();
+            if (code != 200 && code != 206) return new TransferResult(-1, -1, 0, 0);
             long total = 0;
             long startNs = 0;
+            long lastNs = 0;
+            int ttfbMs = -1;
             long limitNs = maxMs * 1_000_000L;
-            long tReq = System.nanoTime();
+            long bucketNs = 250_000_000L;
+            int maxBuckets = Math.max(4, (maxMs / 250) + 2);
+            long[] bucketBytes = new long[maxBuckets];
+            int curBucket = 0;
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[32768];
                 int n;
                 while ((n = in.read(buf)) != -1) {
-                    if (startNs == 0) startNs = System.nanoTime();
+                    long now = System.nanoTime();
+                    if (startNs == 0) {
+                        startNs = now;
+                        ttfbMs = (int) Math.max(1, (startNs - tReq) / 1_000_000L);
+                    }
+                    lastNs = now;
                     total += n;
-                    if (total >= maxBytes || isCancelled(cancel) || (System.nanoTime() - tReq) > limitNs) break;
+                    int tb = (int) ((now - startNs) / bucketNs);
+                    if (tb >= 0 && tb < maxBuckets) {
+                        curBucket = Math.max(curBucket, tb);
+                        bucketBytes[tb] += n;
+                    }
+                    if (total >= maxBytes || isCancelled(cancel)
+                            || (now - startNs) > limitNs
+                            || (now - tReq) > (limitNs + 5_000_000_000L)) break;
                 }
             }
-            if (total <= 0) return -1;
-            double sec = Math.max(0.05, (System.nanoTime() - (startNs > 0 ? startNs : tReq)) / 1_000_000_000.0);
-            return (total * 8.0) / (sec * 1_000_000.0);
+            if (total <= 0 || startNs == 0) return new TransferResult(-1, ttfbMs, 0, 0, -1.0);
+            double sec = Math.max(0.05, (Math.max(lastNs, startNs) - startNs) / 1_000_000_000.0);
+            double mbps = (total * 8.0) / (sec * 1_000_000.0);
+            double cv = computeBucketCv(bucketBytes, curBucket + 1);
+            return new TransferResult(mbps, ttfbMs, total, sec, cv);
         } catch (Exception ignored) {
-            return -1;
+            return new TransferResult(-1, -1, 0, 0, -1.0);
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
-    private static double measureMultiStreamMbps(String urlStr, int streams, int bytesPerStream, int maxMs, AtomicBoolean cancel) {
+    /** Computes coefficient of variation (stddev/mean) across completed 250ms buckets (drops partial tail). */
+    public static double computeBucketCv(long[] bucketBytes, int activeCount) {
+        if (bucketBytes == null) return -1.0;
+        int fullCount = Math.min(bucketBytes.length, activeCount - 1);
+        if (fullCount < 3) return -1.0;
+        double sum = 0.0;
+        for (int i = 0; i < fullCount; i++) {
+            sum += bucketBytes[i];
+        }
+        double mean = sum / fullCount;
+        if (mean <= 1024.0) return -1.0;
+        double var = 0.0;
+        for (int i = 0; i < fullCount; i++) {
+            double d = bucketBytes[i] - mean;
+            var += d * d;
+        }
+        return Math.sqrt(var / fullCount) / mean;
+    }
+
+    public static boolean isDefaultDomesticHost(String host) {
+        if (host == null || host.trim().isEmpty()) return true;
+        String h = host.trim().toLowerCase(Locale.US);
+        for (String u : Prefs.DEFAULT_DOMESTIC_DL_URLS) {
+            if (h.equals(extractHostSafe(u).toLowerCase(Locale.US))) return true;
+        }
+        return "none".equals(h) || "domestic mirror".equals(h);
+    }
+
+    public static String maskDomesticHostIfNeeded(String text, String domHost, boolean hideUrls) {
+        if (!hideUrls || text == null || text.isEmpty() || domHost == null || domHost.isEmpty()) return text;
+        if (isDefaultDomesticHost(domHost)) return text;
+        return text.replaceAll("(?i)" + Pattern.quote(domHost), "Domestic Mirror");
+    }
+
+    /** Multi-stream parallel download measuring TTFB-excluded active transfer window (min first-byte to max last-byte). */
+    public static TransferResult measureMultiStreamDetailed(String urlStr, int streams, int bytesPerStream, int maxMs, AtomicBoolean cancel) {
         ExecutorService pool = Executors.newFixedThreadPool(streams);
-        long t0 = System.nanoTime();
         try {
-            List<Callable<Long>> tasks = new ArrayList<>();
+            List<Callable<long[]>> tasks = new ArrayList<>();
             for (int i = 0; i < streams; i++) {
-                tasks.add(() -> downloadBytes(urlStr, bytesPerStream, maxMs, cancel));
+                tasks.add(() -> downloadStreamTimed(urlStr, bytesPerStream, maxMs, cancel));
             }
-            List<Future<Long>> futures = pool.invokeAll(tasks);
-            long total = 0;
-            for (Future<Long> f : futures) {
-                try { total += f.get(); } catch (Exception ignored) {}
+            List<Future<long[]>> futures = pool.invokeAll(tasks);
+            long totalBytes = 0;
+            long minFirstByteNs = Long.MAX_VALUE;
+            long maxLastByteNs = 0;
+            long ttfbSum = 0;
+            int ttfbCnt = 0;
+            for (Future<long[]> f : futures) {
+                try {
+                    long[] st = f.get(); // [bytes, firstByteNs, lastByteNs, ttfbMs]
+                    if (st[0] > 0 && st[1] > 0) {
+                        totalBytes += st[0];
+                        if (st[1] < minFirstByteNs) minFirstByteNs = st[1];
+                        if (st[2] > maxLastByteNs) maxLastByteNs = st[2];
+                        if (st[3] > 0) { ttfbSum += st[3]; ttfbCnt++; }
+                    }
+                } catch (Exception ignored) {}
             }
-            if (total <= 0) return -1;
-            double sec = Math.max(0.05, (System.nanoTime() - t0) / 1_000_000_000.0);
-            return (total * 8.0) / (sec * 1_000_000.0);
+            if (totalBytes <= 0 || minFirstByteNs == Long.MAX_VALUE) {
+                return new TransferResult(-1, -1, 0, 0);
+            }
+            double sec = Math.max(0.05, (Math.max(maxLastByteNs, minFirstByteNs) - minFirstByteNs) / 1_000_000_000.0);
+            double mbps = (totalBytes * 8.0) / (sec * 1_000_000.0);
+            int avgTtfb = ttfbCnt > 0 ? (int) (ttfbSum / ttfbCnt) : -1;
+            return new TransferResult(mbps, avgTtfb, totalBytes, sec);
         } catch (Exception ignored) {
-            return -1;
+            return new TransferResult(-1, -1, 0, 0);
         } finally {
             pool.shutdownNow();
         }
     }
 
-    private static long downloadBytes(String urlStr, int maxBytes, int maxMs, AtomicBoolean cancel) {
+    private static long[] downloadStreamTimed(String urlStr, int maxBytes, int maxMs, AtomicBoolean cancel) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestProperty("User-Agent", USER_AGENT);
-            if (conn.getResponseCode() != 200) return 0;
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            long tReq = System.nanoTime();
+            if (conn.getResponseCode() != 200) return new long[]{0, 0, 0, -1};
             long total = 0;
-            long t0 = System.nanoTime();
+            long firstNs = 0;
+            long lastNs = 0;
+            long ttfbMs = -1;
             long limitNs = maxMs * 1_000_000L;
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[32768];
                 int n;
                 while ((n = in.read(buf)) != -1) {
+                    long now = System.nanoTime();
+                    if (firstNs == 0) {
+                        firstNs = now;
+                        ttfbMs = Math.max(1L, (firstNs - tReq) / 1_000_000L);
+                    }
+                    lastNs = now;
                     total += n;
-                    if (total >= maxBytes || isCancelled(cancel) || (System.nanoTime() - t0) > limitNs) break;
+                    if (total >= maxBytes || isCancelled(cancel)
+                            || (now - firstNs) > limitNs
+                            || (now - tReq) > (limitNs + 5_000_000_000L)) break;
                 }
             }
-            return total;
+            return new long[]{total, firstNs, lastNs, ttfbMs};
         } catch (Exception ignored) {
-            return 0;
+            return new long[]{0, 0, 0, -1};
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String extractHostSafe(String urlStr) {
+        try {
+            return new URL(urlStr).getHost();
+        } catch (Exception ignored) {
+            return urlStr;
         }
     }
 

@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using System.Drawing;
 
 namespace NetPulse;
@@ -18,6 +19,11 @@ public sealed class DiagnosticHelpForm : Form
     private static readonly Color FgPrimary = Color.FromArgb(0xF8, 0xFA, 0xFC);
     private static readonly Color FgSecondary = Color.FromArgb(0xCB, 0xD5, 0xE1);
 
+    private const int BaseHelpW = 560;
+    private const int BaseHelpH = 620;
+    private const int BaseHelpMinW = 460;
+    private const int BaseHelpMinH = 480;
+
     private readonly string? _focusTopic;
     private readonly Label _lblTitle;
     private readonly ModernButton _btnEn;
@@ -25,13 +31,15 @@ public sealed class DiagnosticHelpForm : Form
     private readonly ModernButton _btnClose;
     private readonly FlowLayoutPanel _content;
     private bool _isPersian;
+    private float _appliedScale = 1f;
 
     public DiagnosticHelpForm(string? focusTopic = null)
     {
         _focusTopic = focusTopic;
         Text = "NetPulse — Diagnostics Guide";
-        Size = new Size(560, 620);
-        MinimumSize = new Size(460, 480);
+        AutoScaleMode = AutoScaleMode.None;
+        Size = new Size(BaseHelpW, BaseHelpH);
+        MinimumSize = new Size(BaseHelpMinW, BaseHelpMinH);
         StartPosition = FormStartPosition.CenterParent;
         BackColor = BgRoot;
         ForeColor = FgPrimary;
@@ -40,13 +48,19 @@ public sealed class DiagnosticHelpForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
 
-        var topBar = new Panel
+        var topBar = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 48,
+            ColumnCount = 3,
+            RowCount = 1,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(14, 10, 14, 6),
             BackColor = BgRoot
         };
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         _lblTitle = new Label
         {
@@ -54,22 +68,10 @@ public sealed class DiagnosticHelpForm : Form
             Font = new Font("Segoe UI", 12.5f, FontStyle.Bold),
             ForeColor = FgPrimary,
             AutoSize = true,
-            Location = new Point(14, 12)
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 2, 8, 2)
         };
-        topBar.Controls.Add(_lblTitle);
-
-        _btnFa = new ModernButton
-        {
-            Text = "فارسی",
-            Width = 66,
-            Height = 28,
-            CornerRadius = 7,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(topBar.Width - 80, 10),
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold)
-        };
-        _btnFa.Click += (_, _) => { _isPersian = true; RenderSections(); };
-        topBar.Controls.Add(_btnFa);
+        topBar.Controls.Add(_lblTitle, 0, 0);
 
         _btnEn = new ModernButton
         {
@@ -77,12 +79,25 @@ public sealed class DiagnosticHelpForm : Form
             Width = 52,
             Height = 28,
             CornerRadius = 7,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(topBar.Width - 138, 10),
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0, 0, 6, 0),
             Font = new Font("Segoe UI", 9f, FontStyle.Bold)
         };
         _btnEn.Click += (_, _) => { _isPersian = false; RenderSections(); };
-        topBar.Controls.Add(_btnEn);
+        topBar.Controls.Add(_btnEn, 1, 0);
+
+        _btnFa = new ModernButton
+        {
+            Text = "فارسی",
+            Width = 66,
+            Height = 28,
+            CornerRadius = 7,
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0),
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+        };
+        _btnFa.Click += (_, _) => { _isPersian = true; RenderSections(); };
+        topBar.Controls.Add(_btnFa, 2, 0);
 
         var bottomBar = new Panel
         {
@@ -121,7 +136,51 @@ public sealed class DiagnosticHelpForm : Form
         Controls.Add(topBar);
         Controls.Add(bottomBar);
 
+        DpiLayout.CaptureTree(this);
+        _appliedScale = DpiLayout.GetScale(this);
+        Size = new Size(DpiLayout.S(BaseHelpW, _appliedScale), DpiLayout.S(BaseHelpH, _appliedScale));
+        DpiLayout.ApplyTree(this, _appliedScale);
+        DpiLayout.ClampFormToWorkingArea(this, BaseHelpMinW, BaseHelpMinH, _appliedScale);
+
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         RenderSections();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (IsDisposed) return;
+        _appliedScale = Math.Clamp(e.DeviceDpiNew / 96f, 0.75f, 3.5f);
+        if (e.SuggestedRectangle.Width > 0 && e.SuggestedRectangle.Height > 0)
+            Bounds = e.SuggestedRectangle;
+        DpiLayout.ApplyTree(this, _appliedScale);
+        DpiLayout.ClampFormToWorkingArea(this, BaseHelpMinW, BaseHelpMinH, _appliedScale);
+        ResizeCards();
+        Invalidate(true);
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                if (IsDisposed) return;
+                _appliedScale = DpiLayout.GetScale(this);
+                DpiLayout.ApplyTree(this, _appliedScale);
+                DpiLayout.ClampFormToWorkingArea(this, BaseHelpMinW, BaseHelpMinH, _appliedScale);
+                ResizeCards();
+                Invalidate(true);
+            });
+        }
+        catch { }
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
+        base.OnFormClosed(e);
     }
 
     private void RenderSections()
@@ -143,7 +202,8 @@ public sealed class DiagnosticHelpForm : Form
         _content.Controls.Clear();
 
         var sections = _isPersian ? GetPersianSections() : GetEnglishSections();
-        int cardW = Math.Max(360, _content.ClientSize.Width - 36);
+        int padH = DpiLayout.S(28, _appliedScale);
+        int cardW = Math.Max(DpiLayout.S(240, _appliedScale), _content.ClientSize.Width - DpiLayout.S(36, _appliedScale));
 
         foreach (var (key, title, body) in sections)
         {
@@ -156,8 +216,8 @@ public sealed class DiagnosticHelpForm : Form
                 Width = cardW,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = new Padding(12, 10, 12, 10),
-                Margin = new Padding(0, 0, 0, 8),
+                Padding = DpiLayout.S(new Padding(12, 10, 12, 10), _appliedScale),
+                Margin = DpiLayout.S(new Padding(0, 0, 0, 8), _appliedScale),
                 RightToLeft = _isPersian ? RightToLeft.Yes : RightToLeft.No
             };
 
@@ -178,8 +238,8 @@ public sealed class DiagnosticHelpForm : Form
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold),
                 ForeColor = AccentCyan,
                 AutoSize = true,
-                MaximumSize = new Size(cardW - 28, 0),
-                Margin = new Padding(0, 0, 0, 5),
+                MaximumSize = new Size(Math.Max(120, cardW - padH), 0),
+                Margin = DpiLayout.S(new Padding(0, 0, 0, 5), _appliedScale),
                 RightToLeft = _isPersian ? RightToLeft.Yes : RightToLeft.No
             };
             var lblB = new Label
@@ -188,7 +248,7 @@ public sealed class DiagnosticHelpForm : Form
                 Font = new Font("Segoe UI", 9.2f),
                 ForeColor = FgSecondary,
                 AutoSize = true,
-                MaximumSize = new Size(cardW - 28, 0),
+                MaximumSize = new Size(Math.Max(120, cardW - padH), 0),
                 Margin = new Padding(0),
                 RightToLeft = _isPersian ? RightToLeft.Yes : RightToLeft.No
             };
@@ -204,14 +264,15 @@ public sealed class DiagnosticHelpForm : Form
 
     private void ResizeCards()
     {
-        int cardW = Math.Max(360, _content.ClientSize.Width - 36);
+        int padH = DpiLayout.S(28, _appliedScale);
+        int cardW = Math.Max(DpiLayout.S(240, _appliedScale), _content.ClientSize.Width - DpiLayout.S(36, _appliedScale));
         foreach (Control c in _content.Controls)
         {
             c.Width = cardW;
             if (c.Controls.Count > 0 && c.Controls[0] is TableLayoutPanel tbl)
             {
                 foreach (Control child in tbl.Controls)
-                    child.MaximumSize = new Size(cardW - 28, 0);
+                    child.MaximumSize = new Size(Math.Max(120, cardW - padH), 0);
             }
         }
     }
