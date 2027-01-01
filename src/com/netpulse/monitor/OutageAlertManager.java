@@ -362,7 +362,7 @@ public final class OutageAlertManager {
                     .setCategory(Notification.CATEGORY_ALARM)
                     .setPriority(Notification.PRIORITY_MAX)
                     .setOngoing(false)
-                    .setAutoCancel(true)
+                    .setAutoCancel(false)
                     .setDeleteIntent(stopPi)
                     .setContentIntent(openPi)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)

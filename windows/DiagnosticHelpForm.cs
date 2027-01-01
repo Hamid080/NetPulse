@@ -151,8 +151,11 @@ public sealed class DiagnosticHelpForm : Form
         base.OnDpiChanged(e);
         if (IsDisposed) return;
         _appliedScale = Math.Clamp(e.DeviceDpiNew / 96f, 0.75f, 3.5f);
-        if (e.SuggestedRectangle.Width > 0 && e.SuggestedRectangle.Height > 0)
+        if (WindowState == FormWindowState.Normal && e.SuggestedRectangle.Width > 0 && e.SuggestedRectangle.Height > 0)
+        {
+            MinimumSize = Size.Empty;
             Bounds = e.SuggestedRectangle;
+        }
         DpiLayout.ApplyTree(this, _appliedScale);
         DpiLayout.ClampFormToWorkingArea(this, BaseHelpMinW, BaseHelpMinH, _appliedScale);
         ResizeCards();

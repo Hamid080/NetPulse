@@ -148,7 +148,7 @@ public static class DpiLayout
         }
         finally
         {
-            c.ResumeLayout(false);
+            c.ResumeLayout(c.Controls.Count > 0);
         }
     }
 
@@ -167,7 +167,8 @@ public static class DpiLayout
         {
             int h = S(m.BaseHeight, scale);
             int minW = m.BaseMinSize.Width > 0 ? S(m.BaseMinSize.Width, scale) : 0;
-            c.MinimumSize = new Size(minW, Math.Max(c.MinimumSize.Height, h));
+            int minH = m.BaseMinSize.Height > 0 ? S(m.BaseMinSize.Height, scale) : 0;
+            c.MinimumSize = new Size(minW, Math.Max(minH, h));
             if (c.Height != h) c.Height = h;
         }
         if (m.ScaleMaxWidth || m.ScaleMaxHeight)

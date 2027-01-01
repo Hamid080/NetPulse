@@ -53,6 +53,7 @@ public sealed class MainForm : Form
     private float _appliedDpiScale = 1f;
     private bool _relayoutPending;
     private bool _isRelayouting;
+    private bool _isSyncingRootWidth;
 
     // Top-level tabs (Monitor | Diagnostics) & Diagnostics Suite state
     private ModernButton _btnTabMonitor = null!;
@@ -142,7 +143,7 @@ public sealed class MainForm : Form
         _engine = new MonitorEngine(_prefs);
         _versionName = Assembly.GetExecutingAssembly().GetName().Version is Version v
             ? $"{v.Major}.{v.Minor}"
-            : "3.8";
+            : "3.9";
 
         Text = $"NetPulse v{_versionName}";
         AutoScaleMode = AutoScaleMode.None;
@@ -246,8 +247,9 @@ public sealed class MainForm : Form
         SuspendLayout();
         try
         {
-            if (e.SuggestedRectangle.Width > 0 && e.SuggestedRectangle.Height > 0)
+            if (WindowState == FormWindowState.Normal && e.SuggestedRectangle.Width > 0 && e.SuggestedRectangle.Height > 0)
             {
+                MinimumSize = Size.Empty;
                 Bounds = e.SuggestedRectangle;
             }
             DpiLayout.ApplyTree(this, newScale);
@@ -301,31 +303,51 @@ public sealed class MainForm : Form
 
     private void SyncRootWidth()
     {
-        if (_scrollPanel == null || _rootStack == null || IsDisposed) return;
-        int availW = _scrollPanel.ClientSize.Width - _scrollPanel.Padding.Horizontal;
-        int targetW = Math.Max(DpiLayout.S(260, _appliedDpiScale), availW);
-        int padL = _scrollPanel.Padding.Left;
-        int padT = _scrollPanel.Padding.Top;
-        Point asp = _scrollPanel.AutoScrollPosition;
-        int wantX = padL + asp.X;
-        int wantY = padT + asp.Y;
-        _rootStack.SuspendLayout();
+        if (_isSyncingRootWidth || _scrollPanel == null || _rootStack == null || IsDisposed) return;
+        _isSyncingRootWidth = true;
         try
         {
-            if (_rootStack.Location.X != wantX || _rootStack.Location.Y != wantY)
-                _rootStack.Location = new Point(wantX, wantY);
-            _rootStack.MinimumSize = new Size(targetW, 0);
-            _rootStack.MaximumSize = new Size(targetW, 0);
-            if (_rootStack.Width != targetW)
-                _rootStack.Width = targetW;
-            DpiLayout.RefreshWrappedLabels(_rootStack, targetW - DpiLayout.S(36, _appliedDpiScale));
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int availW = _scrollPanel.ClientSize.Width - _scrollPanel.Padding.Horizontal;
+                int targetW = Math.Max(DpiLayout.S(260, _appliedDpiScale), availW);
+                int padL = _scrollPanel.Padding.Left;
+                int padT = _scrollPanel.Padding.Top;
+                Point asp = _scrollPanel.AutoScrollPosition;
+                int wantX = padL + asp.X;
+                int wantY = padT + asp.Y;
+                _rootStack.SuspendLayout();
+                try
+                {
+                    if (_rootStack.Location.X != wantX || _rootStack.Location.Y != wantY)
+                        _rootStack.Location = new Point(wantX, wantY);
+                    _rootStack.MinimumSize = new Size(targetW, 0);
+                    _rootStack.MaximumSize = new Size(targetW, 0);
+                    if (_rootStack.Width != targetW)
+                        _rootStack.Width = targetW;
+                    DpiLayout.RefreshWrappedLabels(_rootStack, targetW - DpiLayout.S(36, _appliedDpiScale));
+                }
+                finally
+                {
+                    _rootStack.ResumeLayout(true);
+                }
+                _rootStack.PerformLayout();
+                _scrollPanel.PerformLayout();
+
+                int availWAfter = _scrollPanel.ClientSize.Width - _scrollPanel.Padding.Horizontal;
+                int targetWAfter = Math.Max(DpiLayout.S(260, _appliedDpiScale), availWAfter);
+                Point aspAfter = _scrollPanel.AutoScrollPosition;
+                int wantXAfter = padL + aspAfter.X;
+                int wantYAfter = padT + aspAfter.Y;
+                if (_rootStack.Location.X != wantXAfter || _rootStack.Location.Y != wantYAfter)
+                    _rootStack.Location = new Point(wantXAfter, wantYAfter);
+                if (targetWAfter == targetW) break;
+            }
         }
         finally
         {
-            _rootStack.ResumeLayout(true);
+            _isSyncingRootWidth = false;
         }
-        _rootStack.PerformLayout();
-        _scrollPanel.PerformLayout();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

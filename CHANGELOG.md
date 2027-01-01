@@ -2,7 +2,23 @@
 
 All notable changes to **NetPulse** are documented in this file.
 
-Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 3.0 → 3.7 → 3.8`).
+Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 3.0 → 3.7 → 3.8 → 3.9`).
+
+---
+
+## [v3.9] — 2027-01-01
+
+### Cross-Platform DPI Downscaling & Alert Control Fixes (Android + Windows + Linux)
+- **Windows**:
+  - **Symmetric DPI Downscaling**: Fixed `DpiLayout.ApplyOne` keeping `ScaleFillMinHeight` buttons (`MakeButtonGrid`) stuck at the previous higher DPI `MinimumSize.Height` when moving back down (e.g. `150% → 100%` or `200% → 125%`); minimum height is now recomputed from `BaseMinSize` and scaled `BaseHeight`.
+  - **Stale Container Layouts & Bounds on Downscale**: Changed `ApplyTreeInternal` to resume layout on container controls (`c.Controls.Count > 0`) so nested `AutoSize` grids/cards shrink and grow cleanly on DPI changes. Guarded `MainForm.OnDpiChanged` and `DiagnosticHelpForm.OnDpiChanged` to only apply `SuggestedRectangle` when `WindowState == Normal` and clear stale higher-DPI `MinimumSize` first so downscaling never clamps the window upward.
+  - **Scroll Viewport Sync**: Updated `MainForm.SyncRootWidth()` to re-sync `_rootStack.Location` against updated `AutoScrollPosition` and re-run once if scrollbar visibility changes `_scrollPanel.ClientSize.Width`.
+  - Bumped Windows version to `3.9` (Standalone & Lite `.exe`).
+- **Android**:
+  - **Persistent Outage Alert Control**: Changed `OutageAlertManager` notification to `setAutoCancel(false)` so tapping the notification body to open the app no longer hides the `"Stop Alert"` button while the alarm/vibration is still active. Swiping the notification away still stops the alert via `deleteIntent`.
+  - Bumped Android version to `3.9` (`versionCode="42"`).
+- **Linux**:
+  - Bumped `linux/netpulse.py` to `3.9` for unified cross-platform release (`NetPulse-Linux-v3.9.py`).
 
 ---
 
