@@ -14,23 +14,482 @@ import concurrent.futures
 import datetime
 import html as html_lib
 import http.server
+import io
 import json
 import math
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
+import wave
 import webbrowser
 
-VERSION = "3.9"
+VERSION = "4.0"
 USER_AGENT = f"NetPulse/{VERSION}"
 IPV4_RE = re.compile(r"\b(\d{1,3}\.\d{1,3})\.(\d{1,3}\.\d{1,3})\b")
+
+OUTAGE_THRESHOLDS = (5, 4, 3, 2, 0)
+OUTAGE_DURATIONS_SEC = (0, 30, 60, 120)
+DEFAULT_OUTAGE_THRESHOLD = 0      # 0% (hitting zero)
+DEFAULT_OUTAGE_DURATION_SEC = 60  # 1 min
+_OUTAGE_WAV_CACHE = None
+
+
+def is_score_at_or_below_threshold(score: int, threshold: int) -> bool:
+    if score is None or score < 0:
+        return False
+    if threshold <= 0:
+        return score == 0
+    return score < threshold
+
+
+def format_outage_threshold(threshold: int) -> str:
+    return "0%" if threshold <= 0 else f"<{threshold}%"
+
+
+def format_outage_duration(duration_sec: int) -> str:
+    if duration_sec <= 0:
+        return "Instant"
+    if duration_sec == 30:
+        return "30s"
+    if duration_sec == 60:
+        return "1m"
+    if duration_sec == 120:
+        return "2m"
+    return f"{duration_sec}s"
+
+
+def format_outage_rule(threshold: int, duration_sec: int) -> str:
+    th = format_outage_threshold(threshold)
+    if duration_sec <= 0:
+        return f"{th} instant"
+    return f"{th} for {format_outage_duration(duration_sec)}"
+
+
+def sanitize_outage_settings(d: dict) -> dict:
+    if not isinstance(d, dict):
+        return {
+            "enabled": True,
+            "threshold": DEFAULT_OUTAGE_THRESHOLD,
+            "duration_sec": DEFAULT_OUTAGE_DURATION_SEC,
+        }
+    raw_en = d.get("enabled", True)
+    if isinstance(raw_en, bool):
+        enabled = raw_en
+    elif isinstance(raw_en, (int, float)):
+        enabled = bool(raw_en)
+    elif isinstance(raw_en, str):
+        low = raw_en.strip().lower()
+        if low in ("false", "0", "no", "off"):
+            enabled = False
+        elif low in ("true", "1", "yes", "on"):
+            enabled = True
+        else:
+            enabled = True
+    else:
+        enabled = True
+
+    raw_th = d.get("threshold", DEFAULT_OUTAGE_THRESHOLD)
+    if isinstance(raw_th, bool):
+        th = DEFAULT_OUTAGE_THRESHOLD
+    else:
+        try:
+            th = int(raw_th)
+        except (TypeError, ValueError):
+            th = DEFAULT_OUTAGE_THRESHOLD
+    if th not in OUTAGE_THRESHOLDS:
+        th = DEFAULT_OUTAGE_THRESHOLD
+
+    raw_dur = d.get("duration_sec", DEFAULT_OUTAGE_DURATION_SEC)
+    if isinstance(raw_dur, bool):
+        dur = DEFAULT_OUTAGE_DURATION_SEC
+    else:
+        try:
+            dur = int(raw_dur)
+        except (TypeError, ValueError):
+            dur = DEFAULT_OUTAGE_DURATION_SEC
+    if dur not in OUTAGE_DURATIONS_SEC:
+        dur = DEFAULT_OUTAGE_DURATION_SEC
+
+    return {"enabled": enabled, "threshold": th, "duration_sec": dur}
+
+
+def _settings_path() -> str:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "netpulse", "settings.json")
+
+
+def load_outage_settings() -> dict:
+    path = _settings_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("outage_alert"), dict):
+            return sanitize_outage_settings(data["outage_alert"])
+    except Exception:
+        pass
+    return sanitize_outage_settings({})
+
+
+def save_outage_settings(cfg: dict) -> dict:
+    clean = sanitize_outage_settings(cfg)
+    path = _settings_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        existing = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                existing = loaded
+        except Exception:
+            pass
+        existing["outage_alert"] = clean
+        cfg_dir = os.path.dirname(path)
+        fd, tmp_path = tempfile.mkstemp(prefix=".settings_", suffix=".tmp", dir=cfg_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(existing, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+            raise
+    except Exception:
+        pass
+    return clean
+
+
+def has_active_network() -> bool:
+    """Returns False when Linux routing table has no default route (disconnected / airplane mode)."""
+    route_path = "/proc/net/route"
+    if not os.path.exists(route_path):
+        return True
+    try:
+        with open(route_path, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        for line in lines[1:]:
+            parts = line.split()
+            if len(parts) >= 4:
+                iface, dest, _, flags_hex = parts[0], parts[1], parts[2], parts[3]
+                if iface == "lo":
+                    continue
+                if dest == "00000000":
+                    try:
+                        if int(flags_hex, 16) & 0x1:  # RTF_UP
+                            return True
+                    except ValueError:
+                        return True
+        return False
+    except Exception:
+        return True
+
+
+def build_outage_wav_bytes() -> bytes:
+    """Universal NetPulse in-app outage error alarm (22050 Hz, 16-bit mono PCM, 1.20s loop)."""
+    global _OUTAGE_WAV_CACHE
+    if _OUTAGE_WAV_CACHE is not None:
+        return _OUTAGE_WAV_CACHE
+    sr = 22050
+    dur = 1.20
+    n = int(sr * dur)
+    raw = []
+    for i in range(n):
+        t = i / sr
+        s = 0.0
+        # Pulse 1 (0.00..0.15s): sharp A5 attention tone with harmonics
+        if 0.0 <= t < 0.15:
+            lt = t
+            env = min(1.0, lt / 0.006) * min(1.0, (0.15 - lt) / 0.015)
+            w = (
+                1.00 * math.sin(2.0 * math.pi * 880.0 * t)
+                + 0.35 * math.sin(2.0 * math.pi * 1760.0 * t)
+                + 0.25 * math.sin(2.0 * math.pi * 2640.0 * t)
+            )
+            s = w * env * 0.72
+        # Pulse 2 (0.21..0.36s): tritone drop to D#5 (unmistakable error interval)
+        elif 0.21 <= t < 0.36:
+            lt = t - 0.21
+            env = min(1.0, lt / 0.006) * min(1.0, (0.15 - lt) / 0.015)
+            w = (
+                1.00 * math.sin(2.0 * math.pi * 622.25 * t)
+                + 0.35 * math.sin(2.0 * math.pi * 1244.50 * t)
+                + 0.25 * math.sin(2.0 * math.pi * 1866.75 * t)
+            )
+            s = w * env * 0.74
+        # Pulse 3 (0.42..0.78s): urgent low dissonant error buzzer chord (A3 + D#4 + A4) with 16 Hz pulse
+        elif 0.42 <= t < 0.78:
+            lt = t - 0.42
+            env = min(1.0, lt / 0.008) * min(1.0, (0.36 - lt) / 0.045)
+            mod = 0.78 + 0.22 * math.sin(2.0 * math.pi * 16.0 * lt)
+            w = (
+                0.70 * math.sin(2.0 * math.pi * 220.0 * t)
+                + 0.85 * math.sin(2.0 * math.pi * 311.13 * t)
+                + 0.75 * math.sin(2.0 * math.pi * 440.0 * t)
+                + 0.30 * math.sin(2.0 * math.pi * 622.25 * t)
+                + 0.20 * math.sin(2.0 * math.pi * 933.39 * t)
+            )
+            s = w * env * mod * 0.52
+        raw.append(s)
+    peak = max((abs(x) for x in raw), default=1.0) or 1.0
+    scale = 1.0 / peak
+    samples = []
+    for x in raw:
+        y = math.tanh(x * scale * 1.45) / math.tanh(1.45)
+        samples.append(max(-32767, min(32767, int(round(y * 30000.0)))))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+    _OUTAGE_WAV_CACHE = buf.getvalue()
+    return _OUTAGE_WAV_CACHE
+
+
+def _find_wav_player_cmd(wav_path: str):
+    candidates = (
+        ("paplay", [wav_path]),
+        ("pw-play", [wav_path]),
+        ("aplay", ["-q", wav_path]),
+        ("play-audio", [wav_path]),
+        ("ffplay", ["-nodisp", "-autoexit", "-loglevel", "quiet", wav_path]),
+        ("mpv", ["--no-video", "--really-quiet", wav_path]),
+    )
+    for exe, args in candidates:
+        if shutil.which(exe):
+            return [exe, *args]
+    return None
+
+
+class OutageAlertEngine:
+    """Universal outage alert state machine & in-app WAV player (no system bell/sound)."""
+
+    def __init__(self, settings: dict, play_audio: bool = True):
+        self._lock = threading.Lock()
+        self._settings = sanitize_outage_settings(settings)
+        self._play_audio = play_audio
+        self._outage_start = 0.0
+        self._last_low_score = -1
+        self._last_observed_score = -1
+        self._alert_active = False
+        self._is_test = False
+        self._suppressed = False
+        self._stop_evt = None
+        self._audio_proc = None
+        self._audio_thread = None
+        self._wav_path = None
+        self._test_timer = None
+
+    @property
+    def active(self) -> bool:
+        with self._lock:
+            return self._alert_active
+
+    def update_settings(self, settings: dict):
+        with self._lock:
+            self._settings = sanitize_outage_settings(settings)
+            if not self._settings["enabled"]:
+                self._reset_locked(stop_active=True)
+                return
+            if self._last_observed_score >= 0 and not is_score_at_or_below_threshold(self._last_observed_score, self._settings["threshold"]):
+                self._reset_locked(stop_active=not self._is_test)
+            elif self._outage_start > 0.0 and not self._is_test:
+                self._maybe_fire_locked(time.monotonic())
+
+    def evaluate(self, score: int, active_probing: bool = True, connected_network: bool = True, steady_phase: bool = True) -> bool:
+        with self._lock:
+            if not self._settings["enabled"]:
+                self._reset_locked(stop_active=True)
+                return False
+            if not active_probing or not connected_network or not steady_phase:
+                self._last_observed_score = -1
+                self._reset_locked(stop_active=not self._is_test)
+                return False
+            if score is None or score < 0:
+                return self._alert_active
+            self._last_observed_score = score
+            if not is_score_at_or_below_threshold(score, self._settings["threshold"]):
+                self._outage_start = 0.0
+                self._last_low_score = -1
+                self._suppressed = False
+                if self._alert_active and not self._is_test:
+                    self._stop_output_locked()
+                return False
+            now = time.monotonic()
+            self._last_low_score = score
+            if self._outage_start == 0.0:
+                self._outage_start = now
+            return self._maybe_fire_locked(now)
+
+    def tick(self, active_probing: bool = True, connected_network: bool = True, steady_phase: bool = True) -> bool:
+        with self._lock:
+            if not self._settings["enabled"]:
+                self._reset_locked(stop_active=True)
+                return False
+            if not active_probing or not connected_network or not steady_phase:
+                self._last_observed_score = -1
+                self._reset_locked(stop_active=not self._is_test)
+                return False
+            if self._outage_start > 0.0:
+                return self._maybe_fire_locked(time.monotonic())
+            return False
+
+    def stop_by_user(self):
+        with self._lock:
+            was_test = self._is_test
+            self._stop_output_locked()
+            if not was_test and self._outage_start > 0.0:
+                self._suppressed = True
+
+    def trigger_test(self, auto_stop_sec: float = 6.0):
+        with self._lock:
+            self._stop_output_locked()
+            self._is_test = True
+            self._alert_active = True
+            self._start_output_locked(test_mode=True, score=max(0, self._last_low_score))
+            t = threading.Timer(auto_stop_sec, self._auto_stop_test)
+            t.daemon = True
+            self._test_timer = t
+            t.start()
+
+    def _auto_stop_test(self):
+        with self._lock:
+            if self._is_test:
+                self._stop_output_locked()
+
+    def reset(self):
+        with self._lock:
+            self._last_observed_score = -1
+            th = self._reset_locked(stop_active=True)
+        if th is not None and th is not threading.current_thread():
+            th.join(timeout=2.5)
+
+    def _reset_locked(self, stop_active: bool):
+        self._outage_start = 0.0
+        self._last_low_score = -1
+        self._suppressed = False
+        if stop_active and self._alert_active:
+            return self._stop_output_locked()
+        return None
+
+    def _maybe_fire_locked(self, now: float) -> bool:
+        if self._alert_active or self._suppressed or self._outage_start <= 0.0:
+            return False
+        if (now - self._outage_start) >= float(max(0, self._settings["duration_sec"])):
+            self._is_test = False
+            self._alert_active = True
+            self._start_output_locked(test_mode=False, score=max(0, self._last_low_score))
+            return True
+        return False
+
+    def _start_output_locked(self, test_mode: bool, score: int):
+        rule = format_outage_rule(self._settings["threshold"], self._settings["duration_sec"])
+        tag = "Outage Alert (Test)" if test_mode else f"Outage Alert — {score}% Link Health ({rule})"
+        print(f"\n[OUTAGE ALERT] {tag} — universal in-app error sound", flush=True)
+        if not self._play_audio:
+            return
+        try:
+            fd, path = tempfile.mkstemp(prefix="netpulse_outage_", suffix=".wav")
+            with os.fdopen(fd, "wb") as f:
+                f.write(build_outage_wav_bytes())
+        except Exception:
+            return
+        cmd = _find_wav_player_cmd(path)
+        if not cmd:
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            return
+        self._wav_path = path
+        evt = threading.Event()
+        self._stop_evt = evt
+
+        def _reap(proc):
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                try:
+                    proc.wait(timeout=1.5)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                    except Exception:
+                        pass
+
+        def _loop(local_path=path, local_cmd=cmd, local_evt=evt):
+            try:
+                while not local_evt.is_set():
+                    try:
+                        proc = subprocess.Popen(local_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    except Exception:
+                        break
+                    with self._lock:
+                        if self._stop_evt is not local_evt or local_evt.is_set():
+                            stop_now = True
+                        else:
+                            stop_now = False
+                            self._audio_proc = proc
+                    if stop_now:
+                        _reap(proc)
+                        break
+                    while not local_evt.is_set() and proc.poll() is None:
+                        local_evt.wait(0.15)
+                    _reap(proc)
+                    with self._lock:
+                        if self._audio_proc is proc:
+                            self._audio_proc = None
+            finally:
+                with self._lock:
+                    if self._wav_path == local_path:
+                        self._wav_path = None
+                try:
+                    os.remove(local_path)
+                except Exception:
+                    pass
+
+        th = threading.Thread(target=_loop, daemon=True)
+        self._audio_thread = th
+        th.start()
+
+    def _stop_output_locked(self):
+        self._alert_active = False
+        self._is_test = False
+        if self._test_timer is not None:
+            try:
+                self._test_timer.cancel()
+            except Exception:
+                pass
+            self._test_timer = None
+        if self._stop_evt is not None:
+            self._stop_evt.set()
+            self._stop_evt = None
+        if self._audio_proc is not None:
+            try:
+                self._audio_proc.terminate()
+            except Exception:
+                pass
+            self._audio_proc = None
+        th = self._audio_thread
+        self._audio_thread = None
+        return th
 
 
 def is_iran_poisoned_ip(ip: str, is_ip_literal: bool = False) -> bool:
@@ -634,8 +1093,17 @@ pre{margin:8px 0 0;background:var(--tile);border:1px solid #1e293b;border-radius
 <body>
 <div class="wrap">
   <div class="row between">
-    <div><h1>NetPulse <span style="font-size:12px;color:var(--cyan)">Linux v2.8</span></h1><div class="sub">Zero-dependency live monitor &amp; Iran diagnostics suite</div></div>
+    <div><h1>NetPulse <span style="font-size:12px;color:var(--cyan)">Linux v__VERSION__</span></h1><div class="sub">Zero-dependency live monitor &amp; Iran diagnostics suite</div></div>
     <button class="btn btn-q" onclick="openHelp(null)">? Guide (EN / فارسی)</button>
+  </div>
+  <div id="alertBanner" class="card" style="display:none;background:#450a0a;border-color:var(--red);margin-top:12px;margin-bottom:0">
+    <div class="row between">
+      <div>
+        <div id="alertTitle" style="font-weight:800;font-size:13.5px;color:#fca5a5">⚠ Outage Alert Active</div>
+        <div id="alertSub" style="font-size:11.5px;color:#fecaca">Playing universal in-app error sound</div>
+      </div>
+      <button class="btn" style="background:#dc2626;border-color:#f87171;color:#fff" onclick="stopOutageAlert()">Stop Alert</button>
+    </div>
   </div>
   <div class="tabs">
     <button id="tMon" class="tab active" onclick="showTab('mon')">Monitor</button>
@@ -648,6 +1116,7 @@ pre{margin:8px 0 0;background:var(--tile);border:1px solid #1e293b;border-radius
         <div class="row"><div id="mScore" class="score">--</div><div><div id="mStatus" style="font-weight:700;font-size:15px">Ready</div><div id="mErr" class="sub">Single-socket TCP + HTTPS Real Delay</div><div id="mQuic" class="row" style="display:none;margin-top:5px"><span id="mQuicTag" class="badge b-WARN" style="cursor:pointer" onclick="openHelp('quic')">QUIC blocked</span><button id="mQuicRef" class="btn btn-q" style="padding:2px 7px;font-size:11px" title="Re-check QUIC" onclick="refreshQuic()">↻</button><button class="btn btn-q" style="padding:2px 7px;font-size:11px" onclick="openHelp('quic')">?</button></div></div></div>
         <div class="row">
           <input id="mTarget" value="cp.cloudflare.com:443" style="background:var(--tile);color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:7px 9px;width:190px">
+          <button id="mPauseBtn" class="btn" onclick="toggleAutoProbe()">⏸ Pause</button>
           <button class="btn btn-p" onclick="runMonitorProbe()">↻ Probe</button>
         </div>
       </div>
@@ -656,6 +1125,32 @@ pre{margin:8px 0 0;background:var(--tile);border:1px solid #1e293b;border-radius
         <div class="tile"><div class="k">Real Delay</div><div id="mRd" class="v" style="color:var(--amber)">--</div></div>
         <div class="tile"><div class="k">DNS</div><div id="mDns" class="v">--</div></div>
         <div class="tile"><div class="k">Resolved IP</div><div id="mIp" class="v" style="font-size:13px">--</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row between" style="margin-bottom:6px">
+        <div id="oaTitle" style="font-weight:700;font-size:14px">Outage Alert (0% for 1m)</div>
+        <button class="btn" style="color:var(--amber)" onclick="triggerTestAlert()">🔔 Test Alert</button>
+      </div>
+      <div class="sub" style="margin-bottom:10px">Plays universal in-app error sound (no buzz, no system sound). Skips paused &amp; No Network.</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
+        <button id="oaOn" class="btn btn-p" onclick="setAlertEnabled(true)">On</button>
+        <button id="oaOff" class="btn" onclick="setAlertEnabled(false)">Off</button>
+      </div>
+      <div class="sub" style="font-weight:700;margin-bottom:4px">Trigger Threshold</div>
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-bottom:8px">
+        <button class="btn oa-th" data-th="5" onclick="setAlertThreshold(5)">&lt;5%</button>
+        <button class="btn oa-th" data-th="4" onclick="setAlertThreshold(4)">&lt;4%</button>
+        <button class="btn oa-th" data-th="3" onclick="setAlertThreshold(3)">&lt;3%</button>
+        <button class="btn oa-th" data-th="2" onclick="setAlertThreshold(2)">&lt;2%</button>
+        <button class="btn oa-th btn-p" data-th="0" onclick="setAlertThreshold(0)">0%</button>
+      </div>
+      <div class="sub" style="font-weight:700;margin-bottom:4px">Hold Duration</div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px">
+        <button class="btn oa-dur" data-dur="0" onclick="setAlertDuration(0)">Instant</button>
+        <button class="btn oa-dur" data-dur="30" onclick="setAlertDuration(30)">30s</button>
+        <button class="btn oa-dur btn-p" data-dur="60" onclick="setAlertDuration(60)">1m</button>
+        <button class="btn oa-dur" data-dur="120" onclick="setAlertDuration(120)">2m</button>
       </div>
     </div>
   </div>
@@ -692,6 +1187,9 @@ pre{margin:8px 0 0;background:var(--tile);border:1px solid #1e293b;border-radius
 
 <script>
 let redact = true, lang = 'en', focusKey = null, lastMods = {};
+let autoPaused = false, oaCfg = {enabled:true, threshold:0, duration_sec:60}, oaSaveSeq = 0, probeInFlight = false;
+let oaStartMs = 0, oaLastLow = -1, oaLastObs = -1, oaActive = false, oaIsTest = false, oaSuppressed = false, oaTestTimer = null;
+let audioCtx = null, audioBuf = null, audioBufPromise = null, audioSrc = null, fallbackAudio = null;
 const MODS = [
   ['attribution','1. 3-Way Fault Attribution','Separates Wi-Fi/Router vs Domestic IR vs International issues.'],
   ['dns','2. DNS & Encrypted DNS Lab','Checks DNS poisoning, SafeSearch hijack & open DoH / DoT servers.'],
@@ -744,17 +1242,173 @@ function toggleRedact(){
   b.textContent = redact ? 'Redact IP: ON' : 'Redact IP: OFF';
   b.style.color = redact ? 'var(--green)' : 'var(--amber)';
 }
+function fmtTh(th){ return th<=0 ? '0%' : '<'+th+'%'; }
+function fmtDur(d){ return d<=0 ? 'Instant' : (d===30 ? '30s' : (d===60 ? '1m' : (d===120 ? '2m' : d+'s'))); }
+function fmtRule(){ return oaCfg.duration_sec<=0 ? (fmtTh(oaCfg.threshold)+' instant') : (fmtTh(oaCfg.threshold)+' for '+fmtDur(oaCfg.duration_sec)); }
+function isOutageScore(sc, th){ if(sc===null||sc===undefined||sc<0) return false; return th<=0 ? sc===0 : sc<th; }
+
+function renderOutageUi(){
+  document.getElementById('oaTitle').textContent = 'Outage Alert ('+fmtRule()+')';
+  document.getElementById('oaOn').className = 'btn ' + (oaCfg.enabled?'btn-p':'');
+  document.getElementById('oaOff').className = 'btn ' + (!oaCfg.enabled?'btn-p':'');
+  document.querySelectorAll('.oa-th').forEach(b=>{
+    b.className = 'btn oa-th ' + (Number(b.dataset.th)===oaCfg.threshold?'btn-p':'');
+  });
+  document.querySelectorAll('.oa-dur').forEach(b=>{
+    b.className = 'btn oa-dur ' + (Number(b.dataset.dur)===oaCfg.duration_sec?'btn-p':'');
+  });
+  const ban = document.getElementById('alertBanner');
+  if(!oaActive){ ban.style.display='none'; return; }
+  document.getElementById('alertTitle').textContent = oaIsTest ? '⚠ Outage Alert (Test)' : ('⚠ Outage Alert — '+Math.max(0,oaLastLow)+'% Link Health');
+  document.getElementById('alertSub').textContent = oaIsTest ? ('Playing universal in-app error sound ('+fmtRule()+')') : ('Link Health hit '+fmtRule()+' • Tap Stop Alert to silence');
+  ban.style.display='block';
+}
+
+async function loadOutageCfg(){
+  try{
+    const r = await (await fetch('/api/outage-settings')).json();
+    oaCfg = r; renderOutageUi();
+  }catch(e){}
+}
+async function saveOutageCfg(){
+  const seq = ++oaSaveSeq;
+  onOutageSettingsChanged();
+  renderOutageUi();
+  try{
+    const r = await (await fetch('/api/outage-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(oaCfg)})).json();
+    if(seq === oaSaveSeq){
+      oaCfg = r;
+      onOutageSettingsChanged();
+      renderOutageUi();
+    }
+  }catch(e){}
+}
+function setAlertEnabled(v){ unlockAudio(); oaCfg.enabled = !!v; saveOutageCfg(); }
+function setAlertThreshold(v){ unlockAudio(); oaCfg.threshold = Number(v); saveOutageCfg(); }
+function setAlertDuration(v){ unlockAudio(); oaCfg.duration_sec = Number(v); saveOutageCfg(); }
+
+function unlockAudio(){
+  try{
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return;
+    if(!audioCtx) audioCtx = new AC();
+    if(audioCtx.state==='suspended') audioCtx.resume().catch(()=>{});
+    if(!audioBuf && !audioBufPromise){
+      audioBufPromise = fetch('/api/outage-sound.wav')
+        .then(r=>r.arrayBuffer())
+        .then(ab=>audioCtx.decodeAudioData(ab))
+        .then(b=>{ audioBuf=b; audioBufPromise=null; return b; })
+        .catch(()=>{ audioBufPromise=null; return null; });
+    }
+  }catch(e){}
+}
+function startErrorSound(){
+  stopErrorSoundOnly();
+  try{
+    unlockAudio();
+    if(audioCtx && audioBuf && audioCtx.state==='running'){
+      const src = audioCtx.createBufferSource();
+      src.buffer = audioBuf; src.loop = true;
+      src.connect(audioCtx.destination);
+      src.start(0);
+      audioSrc = src;
+      return;
+    }
+  }catch(e){}
+  try{
+    if(!fallbackAudio){
+      fallbackAudio = new Audio('/api/outage-sound.wav');
+      fallbackAudio.loop = true;
+    }
+    fallbackAudio.currentTime = 0;
+    fallbackAudio.play().catch(()=>{});
+  }catch(e){}
+}
+function stopErrorSoundOnly(){
+  if(audioSrc){ try{ audioSrc.stop(); audioSrc.disconnect(); }catch(e){} audioSrc=null; }
+  if(fallbackAudio){ try{ fallbackAudio.pause(); fallbackAudio.currentTime=0; }catch(e){} }
+}
+function stopAlertOutput(){
+  oaActive = false; oaIsTest = false;
+  if(oaTestTimer){ clearTimeout(oaTestTimer); oaTestTimer=null; }
+  stopErrorSoundOnly();
+  renderOutageUi();
+}
+function stopOutageAlert(){
+  const wasTest = oaIsTest;
+  stopAlertOutput();
+  if(!wasTest && oaStartMs>0) oaSuppressed = true;
+}
+function resetOutageState(stopActive){
+  oaStartMs = 0; oaLastLow = -1; oaSuppressed = false;
+  if(stopActive && oaActive) stopAlertOutput();
+}
+function maybeFireOutage(){
+  if(oaActive || oaSuppressed || oaStartMs<=0) return;
+  if((Date.now() - oaStartMs) >= Math.max(0, oaCfg.duration_sec)*1000){
+    oaIsTest = false; oaActive = true;
+    startErrorSound(); renderOutageUi();
+  }
+}
+function evaluateOutage(score, connected){
+  if(!oaCfg.enabled){ resetOutageState(true); return; }
+  if(autoPaused || !connected){ oaLastObs = -1; resetOutageState(!oaIsTest); return; }
+  if(score===null||score===undefined||score<0) return;
+  oaLastObs = score;
+  if(!isOutageScore(score, oaCfg.threshold)){
+    oaStartMs = 0; oaLastLow = -1; oaSuppressed = false;
+    if(oaActive && !oaIsTest) stopAlertOutput();
+    return;
+  }
+  oaLastLow = score;
+  if(oaStartMs===0) oaStartMs = Date.now();
+  if(oaActive && !oaIsTest) renderOutageUi();
+  else maybeFireOutage();
+}
+function onOutageSettingsChanged(){
+  if(!oaCfg.enabled){ oaLastObs=-1; resetOutageState(true); return; }
+  if(oaIsTest && oaActive){ renderOutageUi(); return; }
+  if(oaLastObs>=0 && !isOutageScore(oaLastObs, oaCfg.threshold)){
+    resetOutageState(true);
+  } else if(!oaActive && oaStartMs>0){
+    maybeFireOutage();
+  }
+}
+function triggerTestAlert(){
+  unlockAudio();
+  stopAlertOutput();
+  oaIsTest = true; oaActive = true;
+  startErrorSound(); renderOutageUi();
+  oaTestTimer = setTimeout(()=>{ if(oaIsTest) stopAlertOutput(); }, 6000);
+}
+function toggleAutoProbe(){
+  autoPaused = !autoPaused;
+  document.getElementById('mPauseBtn').textContent = autoPaused ? '▶ Resume' : '⏸ Pause';
+  if(autoPaused){ oaLastObs=-1; resetOutageState(!oaIsTest); document.getElementById('mStatus').textContent='PAUSED'; }
+  else { runMonitorProbe(); }
+}
+
 async function runMonitorProbe(){
-  const tgt = encodeURIComponent(document.getElementById('mTarget').value);
-  const r = await (await fetch('/api/probe?target='+tgt)).json();
-  document.getElementById('mScore').textContent = r.score + '%';
-  document.getElementById('mStatus').textContent = r.status;
-  document.getElementById('mErr').textContent = r.error || ('HTTP ' + (r.http_status||200));
-  document.getElementById('mTcp').textContent = r.tcp_ms > 0 ? r.tcp_ms + ' ms' : 'FAIL';
-  document.getElementById('mRd').textContent = r.real_ms > 0 ? r.real_ms + ' ms' : 'FAIL';
-  document.getElementById('mDns').textContent = r.dns_ms > 0 ? r.dns_ms + ' ms' : '--';
-  document.getElementById('mIp').textContent = r.ip || '--';
-  renderQuic(r.ok ? r.quic_open : null, false);
+  if(probeInFlight) return;
+  probeInFlight = true;
+  try{
+    const tgt = encodeURIComponent(document.getElementById('mTarget').value);
+    const r = await (await fetch('/api/probe?target='+tgt)).json();
+    if(autoPaused) return;
+    document.getElementById('mScore').textContent = r.score + '%';
+    document.getElementById('mStatus').textContent = r.connected===false ? 'NO NETWORK' : r.status;
+    document.getElementById('mErr').textContent = r.error || ('HTTP ' + (r.http_status||200));
+    document.getElementById('mTcp').textContent = r.tcp_ms > 0 ? r.tcp_ms + ' ms' : 'FAIL';
+    document.getElementById('mRd').textContent = r.real_ms > 0 ? r.real_ms + ' ms' : 'FAIL';
+    document.getElementById('mDns').textContent = r.dns_ms > 0 ? r.dns_ms + ' ms' : '--';
+    document.getElementById('mIp').textContent = r.ip || '--';
+    renderQuic(r.ok ? r.quic_open : null, false);
+    evaluateOutage(r.score, r.connected!==false);
+  }catch(e){
+    if(!autoPaused) document.getElementById('mErr').textContent = 'Probe request failed';
+  }finally{
+    probeInFlight = false;
+  }
 }
 function renderQuic(open, checking){
   const row=document.getElementById('mQuic'), tag=document.getElementById('mQuicTag'), btn=document.getElementById('mQuicRef');
@@ -790,7 +1444,7 @@ async function runAll(){
   document.getElementById('btnAll').disabled = false;
 }
 function exportHtml(){
-  if(!Object.keys(lastMods).length){ alert('Run at least one diagnostic test first.'); return; }
+  if(!Object.keys(lastMods).length){ document.getElementById('dStat').textContent = 'Run at least one diagnostic test first before exporting.'; return; }
   window.open('/api/export-html?redact='+(redact?1:0), '_blank');
 }
 function openHelp(k){ focusKey = k; document.getElementById('helpModal').style.display='flex'; renderHelp(); }
@@ -804,13 +1458,19 @@ function renderHelp(){
   document.getElementById('helpBody').innerHTML = HELP[lang].map(([k,t,p])=>
     `<div class="hsec${focusKey===k?' hi':''}${rtl}"><h4>${t}</h4><p>${p}</p></div>`).join('');
 }
-runMonitorProbe();
+document.addEventListener('click', unlockAudio, {once:true});
+(async function init(){
+  await loadOutageCfg();
+  runMonitorProbe();
+  setInterval(()=>{ if(!autoPaused) runMonitorProbe(); }, 10000);
+  setInterval(()=>{ if(!autoPaused && !oaActive && oaStartMs>0) maybeFireOutage(); }, 1000);
+})();
 </script>
 </body></html>"""
 
 
 def serve_web_dashboard(host: str, port: int):
-    state = {"modules": {}, "quic_open": None, "quic_ts": 0.0, "was_ok": False}
+    state = {"modules": {}, "quic_open": None, "quic_ts": 0.0, "was_ok": False, "outage_cfg": load_outage_settings()}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -823,15 +1483,37 @@ def serve_web_dashboard(host: str, port: int):
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self):
+            from urllib.parse import urlparse
+            u = urlparse(self.path)
+            if u.path == "/api/outage-settings":
+                try:
+                    n = int(self.headers.get("Content-Length", "0"))
+                    raw = self.rfile.read(min(max(0, n), 16384)).decode("utf-8", errors="ignore")
+                    data = json.loads(raw) if raw.strip() else {}
+                except Exception:
+                    data = {}
+                saved = save_outage_settings(data)
+                state["outage_cfg"] = saved
+                self._send(200, "application/json", json.dumps(saved).encode("utf-8"))
+            else:
+                self._send(404, "text/plain", b"Not found")
+
         def do_GET(self):
             from urllib.parse import urlparse, parse_qs
             u = urlparse(self.path)
             qs = parse_qs(u.query)
             if u.path == "/":
-                self._send(200, "text/html; charset=utf-8", WEB_DASHBOARD_HTML.encode("utf-8"))
+                html_page = WEB_DASHBOARD_HTML.replace("__VERSION__", VERSION)
+                self._send(200, "text/html; charset=utf-8", html_page.encode("utf-8"))
+            elif u.path == "/api/outage-sound.wav":
+                self._send(200, "audio/wav", build_outage_wav_bytes())
+            elif u.path == "/api/outage-settings":
+                self._send(200, "application/json", json.dumps(state["outage_cfg"]).encode("utf-8"))
             elif u.path == "/api/probe":
                 target = qs.get("target", ["cp.cloudflare.com:443"])[0]
                 res = single_socket_probe(target)
+                res["connected"] = has_active_network()
                 now_t = time.time()
                 just_recovered = res.get("ok") and not state["was_ok"]
                 state["was_ok"] = bool(res.get("ok"))
@@ -884,6 +1566,10 @@ def main():
     p_probe = sub.add_parser("probe", help="Run live single-socket TCPing + Real Delay probe")
     p_probe.add_argument("--target", default="cp.cloudflare.com:443", help="Target host:port")
     p_probe.add_argument("--watch", type=float, default=0, help="Repeat every N seconds")
+    p_probe.add_argument("--no-alert", action="store_true", help="Disable outage alert in --watch mode")
+    p_probe.add_argument("--alert-threshold", type=int, choices=[5, 4, 3, 2, 0], default=None, help="Outage threshold (0, 2, 3, 4, or 5)")
+    p_probe.add_argument("--alert-duration", type=int, choices=[0, 30, 60, 120], default=None, help="Hold duration in seconds (0=instant, 30, 60, 120)")
+    p_probe.add_argument("--test-alert", action="store_true", help="Play universal outage error sound for 6s and exit")
 
     p_diag = sub.add_parser("diag", help="Run full 5-module Iran & censorship diagnostics suite")
     p_diag.add_argument("--module", choices=["all", "attribution", "dns", "dpi", "vpn", "speed"], default="all")
@@ -913,19 +1599,49 @@ def main():
     # Default: probe
     target = getattr(args, "target", "cp.cloudflare.com:443")
     watch = getattr(args, "watch", 0)
+    oa_cfg = load_outage_settings()
+    if getattr(args, "no_alert", False):
+        oa_cfg["enabled"] = False
+    if getattr(args, "alert_threshold", None) is not None:
+        oa_cfg["threshold"] = args.alert_threshold
+    if getattr(args, "alert_duration", None) is not None:
+        oa_cfg["duration_sec"] = args.alert_duration
+    alert_engine = OutageAlertEngine(oa_cfg, play_audio=True)
+
+    if getattr(args, "test_alert", False):
+        try:
+            alert_engine.trigger_test(auto_stop_sec=6.0)
+            time.sleep(6.2)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            alert_engine.reset()
+        return
+
     try:
         while True:
+            connected = has_active_network()
             r = single_socket_probe(target)
             ts = datetime.datetime.now().strftime("%H:%M:%S")
             if r["ok"]:
                 print(f"[{ts}] {r['score']:2d}% {r['status']} | TCP {r['tcp_ms']}ms | RD {r['real_ms']}ms | IP {r.get('ip','?')}")
             else:
                 print(f"[{ts}] {r['score']:2d}% {r['status']} | {r['error']}")
-            if not watch or watch <= 0:
+            if watch and watch > 0:
+                alert_engine.evaluate(r["score"], active_probing=True, connected_network=connected, steady_phase=True)
+                deadline = time.monotonic() + watch
+                while True:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        break
+                    time.sleep(min(1.0, rem))
+                    alert_engine.tick(active_probing=True, connected_network=has_active_network(), steady_phase=True)
+            else:
                 break
-            time.sleep(watch)
     except KeyboardInterrupt:
         pass
+    finally:
+        alert_engine.reset()
 
 
 if __name__ == "__main__":

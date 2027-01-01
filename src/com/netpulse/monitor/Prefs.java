@@ -31,9 +31,10 @@ public final class Prefs {
     public static final String SCREEN_OFF_60S = "60S";
     public static final String SCREEN_OFF_OFF = "OFF";
 
-    public static final String OUTAGE_MODE_BUZZ = "BUZZ";
-    public static final String OUTAGE_MODE_SOUND = "SOUND";
-    public static final String OUTAGE_MODE_BOTH = "BOTH";
+    public static final int[] OUTAGE_THRESHOLDS = new int[]{5, 4, 3, 2, 0};
+    public static final int[] OUTAGE_DURATIONS_SEC = new int[]{0, 30, 60, 120};
+    public static final int DEFAULT_OUTAGE_THRESHOLD = 0;      // 0% (hitting zero)
+    public static final int DEFAULT_OUTAGE_DURATION_SEC = 60;  // 1 min
 
     private static final String KEY_TARGET = "target";
     private static final String KEY_MODE = "mode";
@@ -62,7 +63,8 @@ public final class Prefs {
     private static final String KEY_SAVED_SITE_URLS = "saved_site_urls";
     private static final String KEY_LAST_SITE_URL = "last_site_url";
     private static final String KEY_OUTAGE_ALERT_ENABLED = "outage_alert_enabled";
-    private static final String KEY_OUTAGE_ALERT_MODE = "outage_alert_mode";
+    private static final String KEY_OUTAGE_ALERT_THRESHOLD = "outage_alert_threshold";
+    private static final String KEY_OUTAGE_ALERT_DURATION_SEC = "outage_alert_duration_sec";
 
     public static final List<String> DEFAULT_DOMESTIC_DL_URLS = Arrays.asList(
             "https://mirror.arvancloud.ir/debian/ls-lR.gz",
@@ -279,7 +281,9 @@ public final class Prefs {
                 .putBoolean(KEY_AUTO_REFRESH_NET, true)
                 .putString(KEY_PRO_SCREEN_OFF_MODE, SCREEN_OFF_OFF)
                 .putBoolean(KEY_OUTAGE_ALERT_ENABLED, true)
-                .putString(KEY_OUTAGE_ALERT_MODE, OUTAGE_MODE_BUZZ)
+                .putInt(KEY_OUTAGE_ALERT_THRESHOLD, DEFAULT_OUTAGE_THRESHOLD)
+                .putInt(KEY_OUTAGE_ALERT_DURATION_SEC, DEFAULT_OUTAGE_DURATION_SEC)
+                .remove("outage_alert_mode")
                 .apply();
     }
 
@@ -291,18 +295,28 @@ public final class Prefs {
         sp(ctx).edit().putBoolean(KEY_OUTAGE_ALERT_ENABLED, enabled).apply();
     }
 
-    public static String getOutageAlertMode(Context ctx) {
-        String v = sp(ctx).getString(KEY_OUTAGE_ALERT_MODE, OUTAGE_MODE_BUZZ);
-        if (OUTAGE_MODE_BUZZ.equals(v) || OUTAGE_MODE_SOUND.equals(v) || OUTAGE_MODE_BOTH.equals(v)) {
-            return v;
-        }
-        return OUTAGE_MODE_BUZZ;
+    public static int getOutageAlertThreshold(Context ctx) {
+        int v = sp(ctx).getInt(KEY_OUTAGE_ALERT_THRESHOLD, DEFAULT_OUTAGE_THRESHOLD);
+        if (v == 5 || v == 4 || v == 3 || v == 2 || v == 0) return v;
+        return DEFAULT_OUTAGE_THRESHOLD;
     }
 
-    public static void setOutageAlertMode(Context ctx, String mode) {
-        String clean = (OUTAGE_MODE_SOUND.equals(mode) || OUTAGE_MODE_BOTH.equals(mode))
-                ? mode : OUTAGE_MODE_BUZZ;
-        sp(ctx).edit().putString(KEY_OUTAGE_ALERT_MODE, clean).apply();
+    public static void setOutageAlertThreshold(Context ctx, int threshold) {
+        int clean = (threshold == 5 || threshold == 4 || threshold == 3 || threshold == 2 || threshold == 0)
+                ? threshold : DEFAULT_OUTAGE_THRESHOLD;
+        sp(ctx).edit().putInt(KEY_OUTAGE_ALERT_THRESHOLD, clean).apply();
+    }
+
+    public static int getOutageAlertDurationSec(Context ctx) {
+        int v = sp(ctx).getInt(KEY_OUTAGE_ALERT_DURATION_SEC, DEFAULT_OUTAGE_DURATION_SEC);
+        if (v == 0 || v == 30 || v == 60 || v == 120) return v;
+        return DEFAULT_OUTAGE_DURATION_SEC;
+    }
+
+    public static void setOutageAlertDurationSec(Context ctx, int durationSec) {
+        int clean = (durationSec == 0 || durationSec == 30 || durationSec == 60 || durationSec == 120)
+                ? durationSec : DEFAULT_OUTAGE_DURATION_SEC;
+        sp(ctx).edit().putInt(KEY_OUTAGE_ALERT_DURATION_SEC, clean).apply();
     }
 
     public static boolean isAutoStart(Context ctx) {

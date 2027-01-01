@@ -19,6 +19,11 @@ public sealed class AppPrefs
     public const string APP_MODE_NORMAL = "NORMAL";
     public const string APP_MODE_PRO = "PRO";
 
+    public static readonly int[] OutageThresholds = [5, 4, 3, 2, 0];
+    public static readonly int[] OutageDurationsSec = [0, 30, 60, 120];
+    public const int DefaultOutageThreshold = 0;      // 0% (hitting zero)
+    public const int DefaultOutageDurationSec = 60;   // 1 min
+
     public static readonly string[] DefaultPresets =
     [
         "cp.cloudflare.com:443",
@@ -44,6 +49,9 @@ public sealed class AppPrefs
     public bool ProShowJitter { get; set; } = true;
     public bool ProShowLoss { get; set; } = true;
     public bool AutoRefreshNetwork { get; set; } = true;
+    public bool OutageAlertEnabled { get; set; } = true;
+    public int OutageAlertThreshold { get; set; } = DefaultOutageThreshold;
+    public int OutageAlertDurationSec { get; set; } = DefaultOutageDurationSec;
     public bool StartWithWindows { get; set; } = false;
     public long LastUpdateCheckMs { get; set; } = 0;
     public List<string> CustomTargets { get; set; } = [];
@@ -108,6 +116,8 @@ public sealed class AppPrefs
         if (SpeedAvgSec is not (1 or 2 or 3)) SpeedAvgSec = 3;
         if (MetricAvgCount is not (1 or 2 or 3)) MetricAvgCount = 2;
         BurstMb = Math.Clamp(BurstMb, 1, 100);
+        if (OutageAlertThreshold is not (5 or 4 or 3 or 2 or 0)) OutageAlertThreshold = DefaultOutageThreshold;
+        if (OutageAlertDurationSec is not (0 or 30 or 60 or 120)) OutageAlertDurationSec = DefaultOutageDurationSec;
         if (AppMode != APP_MODE_NORMAL) AppMode = APP_MODE_PRO;
         CustomTargets ??= [];
     }
@@ -153,6 +163,9 @@ public sealed class AppPrefs
         ProShowJitter = true;
         ProShowLoss = true;
         AutoRefreshNetwork = true;
+        OutageAlertEnabled = true;
+        OutageAlertThreshold = DefaultOutageThreshold;
+        OutageAlertDurationSec = DefaultOutageDurationSec;
         Save();
     }
 

@@ -50,6 +50,7 @@ public sealed class MonitorEngine : IDisposable
     public event Action<bool, SessionRecorder.SessionLog?>? RecordingChanged;
 
     public AppPrefs Prefs => _prefs;
+    public OutageAlertManager OutageAlert { get; }
     public bool IsRunning => _running;
     public bool IsPaused => _paused;
     public bool IsNoNetwork => _noNetwork;
@@ -69,6 +70,12 @@ public sealed class MonitorEngine : IDisposable
         NetworkChange.NetworkAvailabilityChanged += OnNetworkChangedEvent;
         NetworkChange.NetworkAddressChanged += OnNetworkChangedEvent;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+        OutageAlert = new OutageAlertManager(_prefs, () => (
+            ActiveProbing: _running && !_paused && !_noNetwork,
+            ConnectedNetwork: !_noNetwork && NetworkProber.DetectNetworkState().Online,
+            SteadyPhase: _warmupPhase == PhaseIdle
+        ));
     }
 
     public (ProbeResult? Latest, List<ProbeResult> History) GetSnapshot()
@@ -125,6 +132,7 @@ public sealed class MonitorEngine : IDisposable
         _paused = !_paused;
         if (_paused)
         {
+            OutageAlert.Reset();
             CancelProbeSchedule();
             StopSpeedLoop();
             _prober.ResetWindow();
@@ -167,6 +175,7 @@ public sealed class MonitorEngine : IDisposable
         }
         _running = false;
         _paused = false;
+        OutageAlert.Reset();
         CancelProbeSchedule();
         StopSpeedLoop();
         CancelDebounce();
@@ -176,6 +185,7 @@ public sealed class MonitorEngine : IDisposable
     {
         if (e.Mode == PowerModes.Suspend)
         {
+            OutageAlert.Reset();
             CancelProbeSchedule();
             StopSpeedLoop();
         }
@@ -249,6 +259,7 @@ public sealed class MonitorEngine : IDisposable
     {
         _noNetwork = true;
         _cachedTransport = "No Network";
+        OutageAlert.Reset();
         CancelProbeSchedule();
         StopSpeedLoop();
         _prober.ClearDnsCache();
@@ -403,6 +414,7 @@ public sealed class MonitorEngine : IDisposable
         _consecutiveSuccesses = 0;
         _wasInOutage = false;
         _adaptiveFastMode = false;
+        OutageAlert.Reset();
 
         long gen = _prober.ResetWindow();
         lock (_stateLock)
@@ -520,6 +532,7 @@ public sealed class MonitorEngine : IDisposable
         _consecutiveSuccesses = 0;
         _wasInOutage = false;
         _adaptiveFastMode = false;
+        OutageAlert.Reset();
 
         long gen = _prober.ResetWindow();
         lock (_stateLock)
@@ -582,6 +595,7 @@ public sealed class MonitorEngine : IDisposable
         _consecutiveSuccesses = 0;
         _wasInOutage = false;
         _adaptiveFastMode = false;
+        OutageAlert.Reset();
 
         long gen = _prober.ResetWindow();
         lock (_stateLock)
@@ -666,6 +680,11 @@ public sealed class MonitorEngine : IDisposable
             }
 
             SessionRecorder.RecordSample(res);
+            OutageAlert.Evaluate(
+                res.QualityScore,
+                activeProbing: _running && !_paused && !_noNetwork,
+                connectedNetwork: !_noNetwork && NetworkProber.DetectNetworkState().Online,
+                steadyPhase: _warmupPhase == PhaseIdle);
             if (_warmupPhase != PhaseCalculating)
             {
                 RaiseStateChanged();
@@ -726,6 +745,7 @@ public sealed class MonitorEngine : IDisposable
         NetworkChange.NetworkAvailabilityChanged -= OnNetworkChangedEvent;
         NetworkChange.NetworkAddressChanged -= OnNetworkChangedEvent;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        OutageAlert.Dispose();
         StopAndSaveOnExit();
     }
 }

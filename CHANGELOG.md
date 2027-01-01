@@ -2,7 +2,24 @@
 
 All notable changes to **NetPulse** are documented in this file.
 
-Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 3.0 → 3.7 → 3.8 → 3.9`).
+Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 3.0 → 3.7 → 3.8 → 3.9 → 4.0`).
+
+---
+
+## [v4.0] — 2027-01-01
+
+### Universal Built-In Outage Alert Sound & Configurable Threshold/Duration (Android + Windows + Linux)
+- **Outage Alert (All Platforms)**:
+  - Default rule updated to **`0%` (hitting zero) for `1 min` (`60s`)**, ON by default.
+  - Added selectable thresholds (**`< 5%`**, **`< 4%`**, **`< 3%`**, **`< 2%`**, **`0%`**) and durations (**`Instant`**, **`30s`**, **`1m`**, **`2m`**).
+  - Removed all vibration/buzz modes and system ringtone/`ToneGenerator` sounds (including `VIBRATE` permission on Android).
+  - Bundled an identical **universal in-app error sound** (`outage_error.wav`, 52,964 bytes) across Android (`res/raw/outage_error.wav` via `AudioTrack` on `USAGE_ALARM`), Windows (`EmbeddedResource` via `SoundPlayer`), and Linux (`build_outage_wav_bytes()` served on `/api/outage-sound.wav`).
+- **Android**:
+  - Updated `OutageAlertManager` with live in-app banner rule updates, `AudioTrack.STATE_INITIALIZED` safety, leak-free cleanup, overflow-safe WAV parsing, and single-line threshold buttons on narrow screens.
+- **Windows**:
+  - Added `OutageAlertManager.cs` and embedded `outage_error.wav`, updated `AppPrefs.cs`/`MonitorEngine.cs`/`MainForm.cs` with Outage Alert controls, DPI-safe banner wrapping (`Dock = DockStyle.Top`), and monitor-aware popup positioning.
+- **Linux**:
+  - Hardened `sanitize_outage_settings()` against bool-as-int and string-bool traps, atomic settings writes, safe child-player reaping before temp WAV cleanup, and Web Dashboard JS race guards (`await loadOutageCfg()`, `probeInFlight`, `oaSaveSeq`, `audioBufPromise`, `audioCtx.state === 'running'`).
 
 ---
 

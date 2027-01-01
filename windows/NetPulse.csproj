@@ -9,9 +9,9 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>NetPulse</AssemblyName>
     <RootNamespace>NetPulse</RootNamespace>
-    <Version>3.9</Version>
-    <FileVersion>3.9.0.0</FileVersion>
-    <AssemblyVersion>3.9.0.0</AssemblyVersion>
+    <Version>4.0</Version>
+    <FileVersion>4.0.0.0</FileVersion>
+    <AssemblyVersion>4.0.0.0</AssemblyVersion>
     <Product>NetPulse</Product>
     <Description>Lightweight native network quality, TCPing, Real Delay, and speed monitor</Description>
 
@@ -24,5 +24,9 @@
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="outage_error.wav" />
+  </ItemGroup>
 
 </Project>

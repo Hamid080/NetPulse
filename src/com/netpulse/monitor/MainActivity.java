@@ -44,7 +44,7 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public final class MainActivity extends Activity implements LiveState.Listener {
+public final class MainActivity extends Activity implements LiveState.Listener, OutageAlertManager.StateListener {
 
     private static final int REQ_NOTIF_PERM = 101;
 
@@ -142,16 +142,19 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private Button btnNormalSpeedOff;
     private Button btnNormalScreen30s;
     private Button btnNormalScreenOff;
+    private LinearLayout outageAlertBanner;
+    private TextView tvOutageBannerTitle;
+    private TextView tvOutageBannerSub;
+    private TextView tvNormOutageTitle;
+    private TextView tvProOutageTitle;
     private Button btnNormOutageOn;
     private Button btnNormOutageOff;
-    private Button btnNormOutageBuzz;
-    private Button btnNormOutageSound;
-    private Button btnNormOutageBoth;
+    private final List<Button> normOutageThresholdBtns = new ArrayList<>();
+    private final List<Button> normOutageDurationBtns = new ArrayList<>();
     private Button btnProOutageOn;
     private Button btnProOutageOff;
-    private Button btnProOutageBuzz;
-    private Button btnProOutageSound;
-    private Button btnProOutageBoth;
+    private final List<Button> proOutageThresholdBtns = new ArrayList<>();
+    private final List<Button> proOutageDurationBtns = new ArrayList<>();
     private LinearLayout proSettingsCard;
     private EditText etTarget;
     private LinearLayout presetsContainer;
@@ -344,6 +347,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     protected void onStart() {
         super.onStart();
         LiveState.addListener(this);
+        OutageAlertManager.addStateListener(this);
         registerVpnFlipCallback();
         updateRecorderUi();
         rebuildSavedLogs();
@@ -368,6 +372,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     protected void onStop() {
         unregisterVpnFlipCallback();
         recHandler.removeCallbacks(recTicker);
+        OutageAlertManager.removeStateListener(this);
         LiveState.removeListener(this);
         super.onStop();
     }
@@ -476,6 +481,30 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         navTabBar.addView(btnTabMonitor, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         navTabBar.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
         navTabBar.addView(btnTabDiagnostics, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 1a-ii. ACTIVE OUTAGE ALERT BANNER (visible on both tabs while ringing)
+        outageAlertBanner = new LinearLayout(this);
+        outageAlertBanner.setOrientation(LinearLayout.HORIZONTAL);
+        outageAlertBanner.setGravity(Gravity.CENTER_VERTICAL);
+        outageAlertBanner.setPadding(dp(12), dp(10), dp(10), dp(10));
+        outageAlertBanner.setBackground(makeRoundedBg(0xFF450A0A, 0xFFEF4444, dp(12)));
+        outageAlertBanner.setVisibility(View.GONE);
+        root.addView(outageAlertBanner, lpMatchWrap(0, 0, 0, dp(10)));
+
+        LinearLayout obCol = new LinearLayout(this);
+        obCol.setOrientation(LinearLayout.VERTICAL);
+        outageAlertBanner.addView(obCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        tvOutageBannerTitle = makeText("⚠ Outage Alert Active", 12.5f, 0xFFFCA5A5, true);
+        obCol.addView(tvOutageBannerTitle);
+        tvOutageBannerSub = makeText("Playing universal in-app error sound", 10.5f, 0xFFFECACA, false);
+        obCol.addView(tvOutageBannerSub, lpMatchWrap(0, dp(1), 0, 0));
+
+        Button btnStopAlertBanner = makePillButton("Stop Alert", 0xFFDC2626, 0xFFFFFFFF);
+        btnStopAlertBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnStopAlertBanner.setPadding(dp(11), dp(7), dp(11), dp(7));
+        btnStopAlertBanner.setOnClickListener(v -> OutageAlertManager.stopAlertByUser(this));
+        outageAlertBanner.addView(btnStopAlertBanner, lpWrapWrap(dp(8), 0, 0, 0));
 
         monitorTabContainer = new LinearLayout(this);
         monitorTabContainer.setOrientation(LinearLayout.VERTICAL);
@@ -828,14 +857,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         normScreenRow.addView(btnNormalScreenOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // Outage Alert (Normal Quick Settings)
-        normalSettingsBody.addView(makeText("Outage Alert (<5% for 30s)", 13, 0xFFE2E8F0, true),
-                lpMatchWrap(0, 0, 0, dp(6)));
-        normalSettingsBody.addView(makeText("Alerts only during active probing when connected (skips No Network / Airplane mode).", 10.5f, 0xFF94A3B8, false),
+        tvNormOutageTitle = makeText("Outage Alert (0% for 1m)", 13, 0xFFE2E8F0, true);
+        normalSettingsBody.addView(tvNormOutageTitle, lpMatchWrap(0, 0, 0, dp(4)));
+        normalSettingsBody.addView(makeText("Plays universal in-app error sound (no buzz, no system sound). Skips paused, warmup & No Network.", 10.5f, 0xFF94A3B8, false),
                 lpMatchWrap(0, 0, 0, dp(6)));
 
         LinearLayout normOutageToggleRow = new LinearLayout(this);
         normOutageToggleRow.setOrientation(LinearLayout.HORIZONTAL);
-        normalSettingsBody.addView(normOutageToggleRow, lpMatchWrap(0, 0, 0, dp(6)));
+        normalSettingsBody.addView(normOutageToggleRow, lpMatchWrap(0, 0, 0, dp(8)));
 
         btnNormOutageOn = makeChoiceButton("On");
         btnNormOutageOn.setOnClickListener(v -> {
@@ -853,38 +882,50 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         normOutageToggleRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         normOutageToggleRow.addView(btnNormOutageOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout normOutageModeRow = new LinearLayout(this);
-        normOutageModeRow.setOrientation(LinearLayout.HORIZONTAL);
-        normalSettingsBody.addView(normOutageModeRow, lpMatchWrap(0, 0, 0, dp(6)));
+        normalSettingsBody.addView(makeText("Trigger Threshold", 11.5f, 0xFF94A3B8, true),
+                lpMatchWrap(0, 0, 0, dp(5)));
+        LinearLayout normOutageThRow = new LinearLayout(this);
+        normOutageThRow.setOrientation(LinearLayout.HORIZONTAL);
+        normalSettingsBody.addView(normOutageThRow, lpMatchWrap(0, 0, 0, dp(8)));
+        normOutageThresholdBtns.clear();
+        for (int i = 0; i < Prefs.OUTAGE_THRESHOLDS.length; i++) {
+            final int th = Prefs.OUTAGE_THRESHOLDS[i];
+            Button b = makeChoiceButton(OutageAlertManager.formatThresholdLabel(th));
+            b.setSingleLine(true);
+            b.setPadding(dp(2), dp(8), dp(2), dp(8));
+            b.setOnClickListener(v -> {
+                Prefs.setOutageAlertThreshold(this, th);
+                OutageAlertManager.onSettingsChanged(this);
+                refreshConfigButtons();
+            });
+            normOutageThresholdBtns.add(b);
+            if (i > 0) normOutageThRow.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
+            normOutageThRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
 
-        btnNormOutageBuzz = makeChoiceButton("Buzz");
-        btnNormOutageBuzz.setOnClickListener(v -> {
-            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BUZZ);
-            OutageAlertManager.onSettingsChanged(this);
-            refreshConfigButtons();
-        });
-        btnNormOutageSound = makeChoiceButton("Sound");
-        btnNormOutageSound.setOnClickListener(v -> {
-            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_SOUND);
-            OutageAlertManager.onSettingsChanged(this);
-            refreshConfigButtons();
-        });
-        btnNormOutageBoth = makeChoiceButton("Both");
-        btnNormOutageBoth.setOnClickListener(v -> {
-            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BOTH);
-            OutageAlertManager.onSettingsChanged(this);
-            refreshConfigButtons();
-        });
-        normOutageModeRow.addView(btnNormOutageBuzz, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        normOutageModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
-        normOutageModeRow.addView(btnNormOutageSound, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        normOutageModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
-        normOutageModeRow.addView(btnNormOutageBoth, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        normalSettingsBody.addView(makeText("Hold Duration", 11.5f, 0xFF94A3B8, true),
+                lpMatchWrap(0, 0, 0, dp(5)));
+        LinearLayout normOutageDurRow = new LinearLayout(this);
+        normOutageDurRow.setOrientation(LinearLayout.HORIZONTAL);
+        normalSettingsBody.addView(normOutageDurRow, lpMatchWrap(0, 0, 0, dp(8)));
+        normOutageDurationBtns.clear();
+        for (int i = 0; i < Prefs.OUTAGE_DURATIONS_SEC.length; i++) {
+            final int dur = Prefs.OUTAGE_DURATIONS_SEC[i];
+            Button b = makeChoiceButton(OutageAlertManager.formatDurationLabel(dur));
+            b.setOnClickListener(v -> {
+                Prefs.setOutageAlertDurationSec(this, dur);
+                OutageAlertManager.onSettingsChanged(this);
+                refreshConfigButtons();
+            });
+            normOutageDurationBtns.add(b);
+            if (i > 0) normOutageDurRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+            normOutageDurRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
 
         Button btnNormTestAlert = makePillButton("🔔 Test Alert", 0xFF1E293B, 0xFFFACC15);
         btnNormTestAlert.setOnClickListener(v -> {
             OutageAlertManager.triggerTestAlert(this);
-            Toast.makeText(this, "Testing outage alert (" + Prefs.getOutageAlertMode(this) + ")…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Testing universal error sound…", Toast.LENGTH_SHORT).show();
         });
         normalSettingsBody.addView(btnNormTestAlert, lpMatchWrap(0, 0, 0, dp(12)));
 
@@ -1206,13 +1247,14 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         proScreenRow.addView(btnProScreenOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // Outage Alert (Advanced Behavior & Battery)
-        behavCard.addView(makeText("Outage Alert (<5% for 30s)", 12, 0xFF94A3B8, true), lpMatchWrap(0, 0, 0, dp(4)));
-        behavCard.addView(makeText("Alarm stream works even on silent/vibrate. Skips No Network / Airplane mode.", 10.5f, 0xFF64748B, false),
+        tvProOutageTitle = makeText("Outage Alert (0% for 1m)", 12, 0xFF94A3B8, true);
+        behavCard.addView(tvProOutageTitle, lpMatchWrap(0, 0, 0, dp(4)));
+        behavCard.addView(makeText("Universal in-app error sound on Alarm stream (no buzz, no system sound). Skips paused, warmup & No Network.", 10.5f, 0xFF64748B, false),
                 lpMatchWrap(0, 0, 0, dp(6)));
 
         LinearLayout proOutageToggleRow = new LinearLayout(this);
         proOutageToggleRow.setOrientation(LinearLayout.HORIZONTAL);
-        behavCard.addView(proOutageToggleRow, lpMatchWrap(0, 0, 0, dp(6)));
+        behavCard.addView(proOutageToggleRow, lpMatchWrap(0, 0, 0, dp(8)));
 
         btnProOutageOn = makeChoiceButton("On");
         btnProOutageOn.setOnClickListener(v -> {
@@ -1230,38 +1272,50 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         proOutageToggleRow.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         proOutageToggleRow.addView(btnProOutageOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout proOutageModeRow = new LinearLayout(this);
-        proOutageModeRow.setOrientation(LinearLayout.HORIZONTAL);
-        behavCard.addView(proOutageModeRow, lpMatchWrap(0, 0, 0, dp(6)));
+        behavCard.addView(makeText("Trigger Threshold", 11.5f, 0xFF94A3B8, true),
+                lpMatchWrap(0, 0, 0, dp(5)));
+        LinearLayout proOutageThRow = new LinearLayout(this);
+        proOutageThRow.setOrientation(LinearLayout.HORIZONTAL);
+        behavCard.addView(proOutageThRow, lpMatchWrap(0, 0, 0, dp(8)));
+        proOutageThresholdBtns.clear();
+        for (int i = 0; i < Prefs.OUTAGE_THRESHOLDS.length; i++) {
+            final int th = Prefs.OUTAGE_THRESHOLDS[i];
+            Button b = makeChoiceButton(OutageAlertManager.formatThresholdLabel(th));
+            b.setSingleLine(true);
+            b.setPadding(dp(2), dp(8), dp(2), dp(8));
+            b.setOnClickListener(v -> {
+                Prefs.setOutageAlertThreshold(this, th);
+                OutageAlertManager.onSettingsChanged(this);
+                refreshConfigButtons();
+            });
+            proOutageThresholdBtns.add(b);
+            if (i > 0) proOutageThRow.addView(new View(this), new LinearLayout.LayoutParams(dp(4), 1));
+            proOutageThRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
 
-        btnProOutageBuzz = makeChoiceButton("Buzz");
-        btnProOutageBuzz.setOnClickListener(v -> {
-            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BUZZ);
-            OutageAlertManager.onSettingsChanged(this);
-            refreshConfigButtons();
-        });
-        btnProOutageSound = makeChoiceButton("Sound");
-        btnProOutageSound.setOnClickListener(v -> {
-            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_SOUND);
-            OutageAlertManager.onSettingsChanged(this);
-            refreshConfigButtons();
-        });
-        btnProOutageBoth = makeChoiceButton("Both");
-        btnProOutageBoth.setOnClickListener(v -> {
-            Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BOTH);
-            OutageAlertManager.onSettingsChanged(this);
-            refreshConfigButtons();
-        });
-        proOutageModeRow.addView(btnProOutageBuzz, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        proOutageModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
-        proOutageModeRow.addView(btnProOutageSound, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        proOutageModeRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
-        proOutageModeRow.addView(btnProOutageBoth, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        behavCard.addView(makeText("Hold Duration", 11.5f, 0xFF94A3B8, true),
+                lpMatchWrap(0, 0, 0, dp(5)));
+        LinearLayout proOutageDurRow = new LinearLayout(this);
+        proOutageDurRow.setOrientation(LinearLayout.HORIZONTAL);
+        behavCard.addView(proOutageDurRow, lpMatchWrap(0, 0, 0, dp(8)));
+        proOutageDurationBtns.clear();
+        for (int i = 0; i < Prefs.OUTAGE_DURATIONS_SEC.length; i++) {
+            final int dur = Prefs.OUTAGE_DURATIONS_SEC[i];
+            Button b = makeChoiceButton(OutageAlertManager.formatDurationLabel(dur));
+            b.setOnClickListener(v -> {
+                Prefs.setOutageAlertDurationSec(this, dur);
+                OutageAlertManager.onSettingsChanged(this);
+                refreshConfigButtons();
+            });
+            proOutageDurationBtns.add(b);
+            if (i > 0) proOutageDurRow.addView(new View(this), new LinearLayout.LayoutParams(dp(5), 1));
+            proOutageDurRow.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
 
         Button btnProTestAlert = makePillButton("🔔 Test Alert", 0xFF1E293B, 0xFFFACC15);
         btnProTestAlert.setOnClickListener(v -> {
             OutageAlertManager.triggerTestAlert(this);
-            Toast.makeText(this, "Testing outage alert (" + Prefs.getOutageAlertMode(this) + ")…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Testing universal error sound…", Toast.LENGTH_SHORT).show();
         });
         behavCard.addView(btnProTestAlert, lpMatchWrap(0, 0, 0, dp(12)));
 
@@ -2071,20 +2125,34 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         styleChoice(btnProScreenOff, Prefs.SCREEN_OFF_OFF.equals(screenOffMode));
 
         boolean outageOn = Prefs.isOutageAlertEnabled(this);
-        String outageMode = Prefs.getOutageAlertMode(this);
+        int outageTh = Prefs.getOutageAlertThreshold(this);
+        int outageDur = Prefs.getOutageAlertDurationSec(this);
+        String outageRule = OutageAlertManager.formatRuleSummary(outageTh, outageDur);
+        if (tvNormOutageTitle != null) {
+            tvNormOutageTitle.setText("Outage Alert (" + outageRule + ")");
+        }
+        if (tvProOutageTitle != null) {
+            tvProOutageTitle.setText("Outage Alert (" + outageRule + ")");
+        }
         if (btnNormOutageOn != null) {
             styleChoice(btnNormOutageOn, outageOn);
             styleChoice(btnNormOutageOff, !outageOn);
-            styleChoice(btnNormOutageBuzz, Prefs.OUTAGE_MODE_BUZZ.equals(outageMode));
-            styleChoice(btnNormOutageSound, Prefs.OUTAGE_MODE_SOUND.equals(outageMode));
-            styleChoice(btnNormOutageBoth, Prefs.OUTAGE_MODE_BOTH.equals(outageMode));
+            for (int i = 0; i < Prefs.OUTAGE_THRESHOLDS.length && i < normOutageThresholdBtns.size(); i++) {
+                styleChoice(normOutageThresholdBtns.get(i), Prefs.OUTAGE_THRESHOLDS[i] == outageTh);
+            }
+            for (int i = 0; i < Prefs.OUTAGE_DURATIONS_SEC.length && i < normOutageDurationBtns.size(); i++) {
+                styleChoice(normOutageDurationBtns.get(i), Prefs.OUTAGE_DURATIONS_SEC[i] == outageDur);
+            }
         }
         if (btnProOutageOn != null) {
             styleChoice(btnProOutageOn, outageOn);
             styleChoice(btnProOutageOff, !outageOn);
-            styleChoice(btnProOutageBuzz, Prefs.OUTAGE_MODE_BUZZ.equals(outageMode));
-            styleChoice(btnProOutageSound, Prefs.OUTAGE_MODE_SOUND.equals(outageMode));
-            styleChoice(btnProOutageBoth, Prefs.OUTAGE_MODE_BOTH.equals(outageMode));
+            for (int i = 0; i < Prefs.OUTAGE_THRESHOLDS.length && i < proOutageThresholdBtns.size(); i++) {
+                styleChoice(proOutageThresholdBtns.get(i), Prefs.OUTAGE_THRESHOLDS[i] == outageTh);
+            }
+            for (int i = 0; i < Prefs.OUTAGE_DURATIONS_SEC.length && i < proOutageDurationBtns.size(); i++) {
+                styleChoice(proOutageDurationBtns.get(i), Prefs.OUTAGE_DURATIONS_SEC[i] == outageDur);
+            }
         }
 
         int burstMb = Prefs.getBurstMb(this);
@@ -2173,6 +2241,27 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             i.setData(Uri.parse("package:" + getPackageName()));
             startActivity(i);
         } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onOutageAlertStateChanged(boolean active, boolean isTest, int score) {
+        runOnUiThread(() -> {
+            if (outageAlertBanner == null) return;
+            if (!active) {
+                outageAlertBanner.setVisibility(View.GONE);
+                return;
+            }
+            String rule = OutageAlertManager.formatRuleSummary(
+                    Prefs.getOutageAlertThreshold(this),
+                    Prefs.getOutageAlertDurationSec(this));
+            tvOutageBannerTitle.setText(isTest
+                    ? "⚠ Outage Alert (Test)"
+                    : "⚠ Outage Alert — " + score + "% Link Health");
+            tvOutageBannerSub.setText(isTest
+                    ? "Playing universal in-app error sound (" + rule + ")"
+                    : "Link Health hit " + rule + " • Tap Stop Alert to silence");
+            outageAlertBanner.setVisibility(View.VISIBLE);
+        });
     }
 
     @Override

@@ -1043,7 +1043,7 @@ public final class NetMonitorService extends Service {
                     stopOutageWatch();
                 }
             } catch (Throwable ignored) {}
-        }, 2L, 2L, TimeUnit.SECONDS);
+        }, 1L, 1L, TimeUnit.SECONDS);
     }
 
     private synchronized void stopOutageWatch() {

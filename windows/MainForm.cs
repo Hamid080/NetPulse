@@ -36,6 +36,7 @@ public sealed class MainForm : Form
     private readonly NotifyIcon _trayIcon;
     private readonly ToolStripMenuItem _miRecord;
     private readonly ToolStripMenuItem _miPause;
+    private readonly ToolStripMenuItem _miStopAlert;
     private readonly System.Windows.Forms.Timer _recTimer;
     private readonly string _versionName;
     private readonly EventWaitHandle? _showEvent;
@@ -122,6 +123,20 @@ public sealed class MainForm : Form
     private ModernButton _btnNormSpdOn = null!, _btnNormSpdOff = null!;
     private ModernButton _btnNormBootOn = null!, _btnNormBootOff = null!;
 
+    // Outage Alert UI (banner, tray popup, Normal & Advanced controls)
+    private RoundedCard _outageAlertBanner = null!;
+    private Label _lblOutageBannerTitle = null!;
+    private Label _lblOutageBannerSub = null!;
+    private OutageAlertPopup? _outagePopup;
+    private Label _lblNormOutageTitle = null!;
+    private ModernButton _btnNormOutageOn = null!, _btnNormOutageOff = null!;
+    private readonly List<ModernButton> _normOutageThBtns = [];
+    private readonly List<ModernButton> _normOutageDurBtns = [];
+    private Label _lblProOutageTitle = null!;
+    private ModernButton _btnProOutageOn = null!, _btnProOutageOff = null!;
+    private readonly List<ModernButton> _proOutageThBtns = [];
+    private readonly List<ModernButton> _proOutageDurBtns = [];
+
     // Advanced controls
     private TextBox _txtTarget = null!;
     private TableLayoutPanel _customTargetsTable = null!;
@@ -143,7 +158,7 @@ public sealed class MainForm : Form
         _engine = new MonitorEngine(_prefs);
         _versionName = Assembly.GetExecutingAssembly().GetName().Version is Version v
             ? $"{v.Major}.{v.Minor}"
-            : "3.9";
+            : "4.0";
 
         Text = $"NetPulse v{_versionName}";
         AutoScaleMode = AutoScaleMode.None;
@@ -170,6 +185,12 @@ public sealed class MainForm : Form
         trayMenu.Items.Add("Refresh", null, (_, _) => _engine.Refresh());
         _miPause = new ToolStripMenuItem("Pause", null, (_, _) => _engine.TogglePause());
         trayMenu.Items.Add(_miPause);
+        _miStopAlert = new ToolStripMenuItem("Stop Outage Alert", null, (_, _) => _engine.OutageAlert.StopAlertByUser())
+        {
+            Visible = false,
+            ForeColor = AccentRed
+        };
+        trayMenu.Items.Add(_miStopAlert);
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("Exit NetPulse", null, (_, _) => ExitApp());
 
@@ -200,6 +221,7 @@ public sealed class MainForm : Form
         _recTimer.Tick += (_, _) => UpdateRecorderUi();
 
         _engine.StateChanged += () => SafeUi(UpdateLiveUi);
+        _engine.OutageAlert.StateChanged += (active, isTest, score) => SafeUi(() => UpdateOutageAlertUi(active, isTest, score));
         _engine.RecordingChanged += (isRec, completed) => SafeUi(() =>
         {
             UpdateRecorderUi();
@@ -417,6 +439,7 @@ public sealed class MainForm : Form
         try { _showListenerCts.Cancel(); _showListenerCts.Dispose(); } catch { }
         try { _diagCts?.Cancel(); _diagCts?.Dispose(); } catch { }
         _recTimer.Stop();
+        CloseOutagePopup();
         _engine.StopAndSaveOnExit();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
@@ -544,6 +567,64 @@ public sealed class MainForm : Form
         var navGrid = MakeButtonGrid(_btnTabMonitor, _btnTabDiagnostics);
         navGrid.Margin = new Padding(0, 0, 0, 10);
         AddStackRow(root, navGrid);
+
+        // 1c. ACTIVE OUTAGE ALERT BANNER (visible on both tabs while ringing)
+        _outageAlertBanner = new RoundedCard
+        {
+            FillColor = Color.FromArgb(0x45, 0x0A, 0x0A),
+            BorderColor = AccentRed,
+            CornerRadius = 10,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(12, 9, 10, 9),
+            Margin = new Padding(0, 0, 0, 10),
+            Visible = false
+        };
+        var obRow = new TableLayoutPanel
+        {
+            ColumnCount = 2,
+            RowCount = 1,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0)
+        };
+        obRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        obRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var obTextStack = MakeInnerStack();
+        _lblOutageBannerTitle = new Label
+        {
+            Text = "⚠ Outage Alert Active",
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(0xFC, 0xA5, 0xA5),
+            BackColor = Color.Transparent,
+            AutoSize = true,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0, 0, 0, 1)
+        };
+        _lblOutageBannerSub = new Label
+        {
+            Text = "Playing universal in-app error sound",
+            Font = new Font("Segoe UI", 8.2f),
+            ForeColor = Color.FromArgb(0xFE, 0xCA, 0xCA),
+            BackColor = Color.Transparent,
+            AutoSize = true,
+            Dock = DockStyle.Top,
+            Margin = new Padding(0)
+        };
+        AddStackRow(obTextStack, _lblOutageBannerTitle);
+        AddStackRow(obTextStack, _lblOutageBannerSub);
+        var btnStopBanner = MakePillButton("Stop Alert", Color.FromArgb(0xDC, 0x26, 0x26), Color.FromArgb(0xEF, 0x44, 0x44), Color.White, 92);
+        btnStopBanner.BorderColor = Color.FromArgb(0xF8, 0x71, 0x71);
+        btnStopBanner.Anchor = AnchorStyles.Right;
+        btnStopBanner.Margin = new Padding(8, 0, 0, 0);
+        btnStopBanner.Click += (_, _) => _engine.OutageAlert.StopAlertByUser();
+        obRow.Controls.Add(obTextStack, 0, 0);
+        obRow.Controls.Add(btnStopBanner, 1, 0);
+        _outageAlertBanner.Controls.Add(obRow);
+        AddStackRow(root, _outageAlertBanner);
 
         _monitorTabPanel = MakeInnerStack();
         AddStackRow(root, _monitorTabPanel);
@@ -800,6 +881,49 @@ public sealed class MainForm : Form
         _btnNormBootOff.Click += (_, _) => SetStartWithWindows(false);
         AddStackRow(normBody, MakeButtonGrid(_btnNormBootOn, _btnNormBootOff));
 
+        _lblNormOutageTitle = MakeFieldLabel("Outage Alert (0% for 1m)");
+        AddStackRow(normBody, _lblNormOutageTitle);
+        AddStackRow(normBody, new Label
+        {
+            Text = "Plays universal in-app error sound (no buzz, no system sound). Skips paused, warmup & No Network.",
+            Font = new Font("Segoe UI", 8f),
+            ForeColor = FgMuted,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 5)
+        });
+        _btnNormOutageOn = MakeGridButton("On", BgTile, FgSecondary);
+        _btnNormOutageOn.Click += (_, _) => { _prefs.OutageAlertEnabled = true; _prefs.Save(); _engine.OutageAlert.OnSettingsChanged(); RefreshConfigButtons(); };
+        _btnNormOutageOff = MakeGridButton("Off", BgTile, FgSecondary);
+        _btnNormOutageOff.Click += (_, _) => { _prefs.OutageAlertEnabled = false; _prefs.Save(); _engine.OutageAlert.OnSettingsChanged(); RefreshConfigButtons(); };
+        AddStackRow(normBody, MakeButtonGrid(_btnNormOutageOn, _btnNormOutageOff));
+
+        AddStackRow(normBody, MakeFieldLabel("Trigger Threshold"));
+        _normOutageThBtns.Clear();
+        foreach (int th in AppPrefs.OutageThresholds)
+        {
+            int cap = th;
+            var b = MakeGridButton(OutageAlertManager.FormatThresholdLabel(cap), BgTile, FgSecondary);
+            b.Click += (_, _) => { _prefs.OutageAlertThreshold = cap; _prefs.Save(); _engine.OutageAlert.OnSettingsChanged(); RefreshConfigButtons(); };
+            _normOutageThBtns.Add(b);
+        }
+        AddStackRow(normBody, MakeButtonGrid(_normOutageThBtns.ToArray()));
+
+        AddStackRow(normBody, MakeFieldLabel("Hold Duration"));
+        _normOutageDurBtns.Clear();
+        foreach (int dur in AppPrefs.OutageDurationsSec)
+        {
+            int cap = dur;
+            var b = MakeGridButton(OutageAlertManager.FormatDurationLabel(cap), BgTile, FgSecondary);
+            b.Click += (_, _) => { _prefs.OutageAlertDurationSec = cap; _prefs.Save(); _engine.OutageAlert.OnSettingsChanged(); RefreshConfigButtons(); };
+            _normOutageDurBtns.Add(b);
+        }
+        AddStackRow(normBody, MakeButtonGrid(_normOutageDurBtns.ToArray()));
+
+        var btnNormTestAlert = MakeGridButton("🔔 Test Alert", BgBtn, AccentAmber);
+        btnNormTestAlert.Margin = new Padding(0, 0, 0, 8);
+        btnNormTestAlert.Click += (_, _) => _engine.OutageAlert.TriggerTestAlert();
+        AddStackRow(normBody, btnNormTestAlert);
+
         var btnNormReset = MakeGridButton("↺ Reset to Defaults", BgBtn, AccentAmber);
         btnNormReset.Margin = new Padding(0, 4, 0, 0);
         btnNormReset.Click += (_, _) => ConfirmResetDefaults();
@@ -941,6 +1065,49 @@ public sealed class MainForm : Form
         _btnBootOff.Click += (_, _) => SetStartWithWindows(false);
         AddStackRow(behBody, MakeButtonGrid(_btnBootOn, _btnBootOff));
 
+        _lblProOutageTitle = MakeFieldLabel("Outage Alert (0% for 1m)");
+        AddStackRow(behBody, _lblProOutageTitle);
+        AddStackRow(behBody, new Label
+        {
+            Text = "Plays universal in-app error sound (no buzz, no system sound). Skips paused, warmup & No Network.",
+            Font = new Font("Segoe UI", 8f),
+            ForeColor = FgMuted,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 5)
+        });
+        _btnProOutageOn = MakeGridButton("On", BgTile, FgSecondary);
+        _btnProOutageOn.Click += (_, _) => { _prefs.OutageAlertEnabled = true; _prefs.Save(); _engine.OutageAlert.OnSettingsChanged(); RefreshConfigButtons(); };
+        _btnProOutageOff = MakeGridButton("Off", BgTile, FgSecondary);
+        _btnProOutageOff.Click += (_, _) => { _prefs.OutageAlertEnabled = false; _prefs.Save(); _engine.OutageAlert.OnSettingsChanged(); RefreshConfigButtons(); };
+        AddStackRow(behBody, MakeButtonGrid(_btnProOutageOn, _btnProOutageOff));
+
+        AddStackRow(behBody, MakeFieldLabel("Trigger Threshold"));
+        _proOutageThBtns.Clear();
+        foreach (int th in AppPrefs.OutageThresholds)
+        {
+            int cap = th;
+            var b = MakeGridButton(OutageAlertManager.FormatThresholdLabel(cap), BgTile, FgSecondary);
+            b.Click += (_, _) => { _prefs.OutageAlertThreshold = cap; _prefs.Save(); _engine.OutageAlert.OnSettingsChanged(); RefreshConfigButtons(); };
+            _proOutageThBtns.Add(b);
+        }
+        AddStackRow(behBody, MakeButtonGrid(_proOutageThBtns.ToArray()));
+
+        AddStackRow(behBody, MakeFieldLabel("Hold Duration"));
+        _proOutageDurBtns.Clear();
+        foreach (int dur in AppPrefs.OutageDurationsSec)
+        {
+            int cap = dur;
+            var b = MakeGridButton(OutageAlertManager.FormatDurationLabel(cap), BgTile, FgSecondary);
+            b.Click += (_, _) => { _prefs.OutageAlertDurationSec = cap; _prefs.Save(); _engine.OutageAlert.OnSettingsChanged(); RefreshConfigButtons(); };
+            _proOutageDurBtns.Add(b);
+        }
+        AddStackRow(behBody, MakeButtonGrid(_proOutageDurBtns.ToArray()));
+
+        var btnProTestAlert = MakeGridButton("🔔 Test Alert", BgBtn, AccentAmber);
+        btnProTestAlert.Margin = new Padding(0, 0, 0, 8);
+        btnProTestAlert.Click += (_, _) => _engine.OutageAlert.TriggerTestAlert();
+        AddStackRow(behBody, btnProTestAlert);
+
         var btnProReset = MakeGridButton("↺ Reset to Defaults", BgBtn, AccentAmber);
         btnProReset.Margin = new Padding(0, 4, 0, 0);
         btnProReset.Click += (_, _) => ConfirmResetDefaults();
@@ -1053,6 +1220,7 @@ public sealed class MainForm : Form
         if (r == DialogResult.Yes)
         {
             _prefs.ResetToDefaults();
+            _engine.OutageAlert.OnSettingsChanged();
             _txtTarget.Text = _prefs.Target;
             RefreshConfigButtons();
             _engine.ReloadConfig();
@@ -1580,6 +1748,26 @@ public sealed class MainForm : Form
         StyleChoice(_btnAutoRefOff, !_prefs.AutoRefreshNetwork);
         StyleChoice(_btnBootOn, _prefs.StartWithWindows);
         StyleChoice(_btnBootOff, !_prefs.StartWithWindows);
+
+        string outageRule = OutageAlertManager.FormatRuleSummary(_prefs.OutageAlertThreshold, _prefs.OutageAlertDurationSec);
+        if (_lblNormOutageTitle != null) _lblNormOutageTitle.Text = $"Outage Alert ({outageRule})";
+        if (_lblProOutageTitle != null) _lblProOutageTitle.Text = $"Outage Alert ({outageRule})";
+        StyleChoice(_btnNormOutageOn, _prefs.OutageAlertEnabled);
+        StyleChoice(_btnNormOutageOff, !_prefs.OutageAlertEnabled);
+        StyleChoice(_btnProOutageOn, _prefs.OutageAlertEnabled);
+        StyleChoice(_btnProOutageOff, !_prefs.OutageAlertEnabled);
+        for (int i = 0; i < AppPrefs.OutageThresholds.Length; i++)
+        {
+            bool sel = AppPrefs.OutageThresholds[i] == _prefs.OutageAlertThreshold;
+            if (i < _normOutageThBtns.Count) StyleChoice(_normOutageThBtns[i], sel);
+            if (i < _proOutageThBtns.Count) StyleChoice(_proOutageThBtns[i], sel);
+        }
+        for (int i = 0; i < AppPrefs.OutageDurationsSec.Length; i++)
+        {
+            bool sel = AppPrefs.OutageDurationsSec[i] == _prefs.OutageAlertDurationSec;
+            if (i < _normOutageDurBtns.Count) StyleChoice(_normOutageDurBtns[i], sel);
+            if (i < _proOutageDurBtns.Count) StyleChoice(_proOutageDurBtns[i], sel);
+        }
 
         for (int i = 0; i < _burstSizes.Length; i++) StyleChoice(_burstBtns[i], _burstSizes[i] == _prefs.BurstMb);
         _btnDlBurst.Text = $"↓ Download ({_prefs.BurstMb}MB)";
@@ -2206,5 +2394,178 @@ public sealed class MainForm : Form
             catch { SafeUi(() => RenderQuicBadge(_lastQuicOpen, checking: false)); }
             finally { _quicCheckInFlight = false; }
         });
+    }
+
+    private void UpdateOutageAlertUi(bool active, bool isTest, int score)
+    {
+        if (_miStopAlert != null) _miStopAlert.Visible = active;
+        if (!active)
+        {
+            if (_outageAlertBanner != null && _outageAlertBanner.Visible)
+            {
+                _outageAlertBanner.Visible = false;
+                ScheduleRelayout(clampWindow: false);
+            }
+            CloseOutagePopup();
+            return;
+        }
+
+        string rule = OutageAlertManager.FormatRuleSummary(_prefs.OutageAlertThreshold, _prefs.OutageAlertDurationSec);
+        string title = isTest
+            ? "⚠ Outage Alert (Test)"
+            : $"⚠ Outage Alert — {score}% Link Health";
+        string sub = isTest
+            ? $"Playing universal in-app error sound ({rule})"
+            : $"Link Health hit {rule} • Tap Stop Alert to silence";
+
+        if (_outageAlertBanner != null)
+        {
+            _lblOutageBannerTitle.Text = title;
+            _lblOutageBannerSub.Text = sub;
+            if (!_outageAlertBanner.Visible)
+            {
+                _outageAlertBanner.Visible = true;
+                ScheduleRelayout(clampWindow: false);
+            }
+        }
+
+        try
+        {
+            if (_outagePopup == null || _outagePopup.IsDisposed)
+            {
+                _outagePopup = new OutageAlertPopup(
+                    owner: this,
+                    onStop: () => _engine.OutageAlert.StopAlertByUser(),
+                    onOpen: ShowDashboard);
+            }
+            _outagePopup.UpdateContent(title, sub);
+            if (!_outagePopup.Visible)
+            {
+                _outagePopup.PositionBottomRight(this);
+                _outagePopup.Show();
+            }
+        }
+        catch { }
+    }
+
+    private void CloseOutagePopup()
+    {
+        if (_outagePopup != null)
+        {
+            try
+            {
+                if (!_outagePopup.IsDisposed)
+                {
+                    _outagePopup.Hide();
+                    _outagePopup.Dispose();
+                }
+            }
+            catch { }
+            _outagePopup = null;
+        }
+    }
+
+    private sealed class OutageAlertPopup : Form
+    {
+        private readonly Label _lblTitle;
+        private readonly Label _lblBody;
+
+        protected override bool ShowWithoutActivation => true;
+
+        public OutageAlertPopup(Control owner, Action onStop, Action onOpen)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = Color.FromArgb(0x45, 0x0A, 0x0A);
+
+            float scale = DpiLayout.GetScale(owner);
+            int w = DpiLayout.S(336, scale);
+            int h = DpiLayout.S(112, scale);
+            int pad = DpiLayout.S(12, scale);
+            Size = new Size(w, h);
+            Padding = new Padding(pad);
+
+            _lblTitle = new Label
+            {
+                Text = "⚠ Outage Alert",
+                Font = new Font("Segoe UI", 9.8f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(0xFC, 0xA5, 0xA5),
+                BackColor = Color.Transparent,
+                Location = new Point(pad, pad),
+                Size = new Size(w - pad * 2, DpiLayout.S(22, scale))
+            };
+            _lblBody = new Label
+            {
+                Text = "Playing universal in-app error sound.",
+                Font = new Font("Segoe UI", 8.5f),
+                ForeColor = Color.FromArgb(0xFE, 0xCA, 0xCA),
+                BackColor = Color.Transparent,
+                Location = new Point(pad, pad + DpiLayout.S(24, scale)),
+                Size = new Size(w - pad * 2, DpiLayout.S(34, scale))
+            };
+
+            int btnY = h - pad - DpiLayout.S(30, scale);
+            int btnH = DpiLayout.S(30, scale);
+            int gap = DpiLayout.S(8, scale);
+            int btnW = (w - pad * 2 - gap) / 2;
+
+            var btnStop = new ModernButton
+            {
+                Text = "Stop Alert",
+                FillColor = Color.FromArgb(0xDC, 0x26, 0x26),
+                HoverColor = Color.FromArgb(0xEF, 0x44, 0x44),
+                ForeColor = Color.White,
+                BorderColor = Color.FromArgb(0xF8, 0x71, 0x71),
+                CornerRadius = 7,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Location = new Point(pad, btnY),
+                Size = new Size(btnW, btnH)
+            };
+            btnStop.Click += (_, _) => onStop();
+
+            var btnOpen = new ModernButton
+            {
+                Text = "Open NetPulse",
+                FillColor = BgBtn,
+                HoverColor = BgBtnHover,
+                ForeColor = FgPrimary,
+                BorderColor = BorderSubtle,
+                CornerRadius = 7,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Location = new Point(pad + btnW + gap, btnY),
+                Size = new Size(btnW, btnH)
+            };
+            btnOpen.Click += (_, _) => onOpen();
+
+            Controls.Add(_lblTitle);
+            Controls.Add(_lblBody);
+            Controls.Add(btnStop);
+            Controls.Add(btnOpen);
+
+            Paint += (_, e) =>
+            {
+                using var pen = new Pen(AccentRed, Math.Max(1.5f, 2f * scale));
+                e.Graphics.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+            };
+        }
+
+        public void UpdateContent(string title, string body)
+        {
+            _lblTitle.Text = title;
+            _lblBody.Text = body;
+        }
+
+        public void PositionBottomRight(Control owner)
+        {
+            Rectangle wa;
+            try { wa = Screen.FromControl(owner).WorkingArea; }
+            catch { wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720); }
+            float scale = DpiLayout.GetScale(owner);
+            int margin = DpiLayout.S(14, scale);
+            Location = new Point(wa.Right - Width - margin, wa.Bottom - Height - margin);
+        }
     }
 }
