@@ -163,6 +163,25 @@ public final class OutageAlertManager {
                 outageStartElapsedMs = 0L;
                 lastLowScore = -1;
                 suppressedForCurrentOutage = false;
+                return;
+            }
+            if (alertActive) {
+                boolean wasTest = isTestAlert;
+                int score = lastLowScore >= 0 ? lastLowScore : 0;
+                stopAlertOutputLocked(ctx);
+                isTestAlert = wasTest;
+                alertActive = true;
+                startAlertOutputLocked(ctx, wasTest, score);
+                if (wasTest) {
+                    testAutoStopTask = () -> {
+                        synchronized (LOCK) {
+                            if (isTestAlert) {
+                                stopAlertOutputLocked(ctx);
+                            }
+                        }
+                    };
+                    MAIN.postDelayed(testAutoStopTask, TEST_AUTO_STOP_MS);
+                }
             }
         }
     }
@@ -267,11 +286,14 @@ public final class OutageAlertManager {
 
     private static void startAlarmSoundLocked(Context ctx) {
         try {
-            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            Uri alarmUri = RingtoneManager.getActualDefaultRingtoneUri(ctx.getApplicationContext(), RingtoneManager.TYPE_ALARM);
             if (alarmUri == null) {
-                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
             }
-            if (alarmUri != null) {
+            if (alarmUri == null) {
+                alarmUri = RingtoneManager.getActualDefaultRingtoneUri(ctx.getApplicationContext(), RingtoneManager.TYPE_RINGTONE);
+            }
+            if (alarmUri != null && !"silent".equalsIgnoreCase(alarmUri.toString())) {
                 Ringtone rt = RingtoneManager.getRingtone(ctx.getApplicationContext(), alarmUri);
                 if (rt != null) {
                     AudioAttributes attrs = new AudioAttributes.Builder()
@@ -316,8 +338,8 @@ public final class OutageAlertManager {
             PendingIntent openPi = PendingIntent.getActivity(
                     ctx, 20, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-            Intent stopIntent = new Intent(ctx, NetMonitorService.class).setAction(NetMonitorService.ACTION_STOP_ALERT);
-            PendingIntent stopPi = PendingIntent.getService(
+            Intent stopIntent = new Intent(ctx, OutageAlertReceiver.class).setAction(OutageAlertReceiver.ACTION_STOP_ALERT);
+            PendingIntent stopPi = PendingIntent.getBroadcast(
                     ctx, 21, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
             String modeLabel = Prefs.OUTAGE_MODE_BOTH.equals(mode) ? "Buzz + Sound"

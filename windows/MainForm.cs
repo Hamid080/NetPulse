@@ -142,7 +142,7 @@ public sealed class MainForm : Form
         _engine = new MonitorEngine(_prefs);
         _versionName = Assembly.GetExecutingAssembly().GetName().Version is Version v
             ? $"{v.Major}.{v.Minor}"
-            : "2.8";
+            : "3.8";
 
         Text = $"NetPulse v{_versionName}";
         AutoScaleMode = AutoScaleMode.None;
@@ -306,11 +306,14 @@ public sealed class MainForm : Form
         int targetW = Math.Max(DpiLayout.S(260, _appliedDpiScale), availW);
         int padL = _scrollPanel.Padding.Left;
         int padT = _scrollPanel.Padding.Top;
+        Point asp = _scrollPanel.AutoScrollPosition;
+        int wantX = padL + asp.X;
+        int wantY = padT + asp.Y;
         _rootStack.SuspendLayout();
         try
         {
-            if (_rootStack.Location.X != padL || _rootStack.Location.Y != padT)
-                _rootStack.Location = new Point(padL, padT);
+            if (_rootStack.Location.X != wantX || _rootStack.Location.Y != wantY)
+                _rootStack.Location = new Point(wantX, wantY);
             _rootStack.MinimumSize = new Size(targetW, 0);
             _rootStack.MaximumSize = new Size(targetW, 0);
             if (_rootStack.Width != targetW)
@@ -1227,6 +1230,7 @@ public sealed class MainForm : Form
         {
             Text = "Recording Summary",
             AutoScaleMode = AutoScaleMode.None,
+            AutoScroll = true,
             Size = new Size(DpiLayout.S(470, _appliedDpiScale), DpiLayout.S(355, _appliedDpiScale)),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -1304,6 +1308,7 @@ public sealed class MainForm : Form
         AddStackRow(body, MakeButtonGrid(bClose, bCopy, bExp));
         dlg.Controls.Add(body);
         DpiLayout.ApplyTree(dlg, _appliedDpiScale);
+        DpiLayout.RefreshWrappedLabels(body, Math.Max(DpiLayout.S(220, _appliedDpiScale), dlg.ClientSize.Width - dlg.Padding.Horizontal - DpiLayout.S(12, _appliedDpiScale)));
         dlg.ShowDialog(this);
     }
 
@@ -1321,6 +1326,7 @@ public sealed class MainForm : Form
         {
             Text = "Multi-Target Check",
             AutoScaleMode = AutoScaleMode.None,
+            AutoScroll = true,
             Size = new Size(DpiLayout.S(460, _appliedDpiScale), DpiLayout.S(275, _appliedDpiScale)),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -1355,6 +1361,7 @@ public sealed class MainForm : Form
         AddStackRow(body, bClose);
         dlg.Controls.Add(body);
         DpiLayout.ApplyTree(dlg, _appliedDpiScale);
+        DpiLayout.RefreshWrappedLabels(body, Math.Max(DpiLayout.S(220, _appliedDpiScale), dlg.ClientSize.Width - dlg.Padding.Horizontal - DpiLayout.S(12, _appliedDpiScale)));
 
         dlg.Shown += (_, _) =>
         {
@@ -1395,6 +1402,7 @@ public sealed class MainForm : Form
         {
             Text = "Welcome to NetPulse",
             AutoScaleMode = AutoScaleMode.None,
+            AutoScroll = true,
             Size = new Size(DpiLayout.S(450, _appliedDpiScale), DpiLayout.S(250, _appliedDpiScale)),
             StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -1426,6 +1434,7 @@ public sealed class MainForm : Form
         AddStackRow(body, bAdv);
         dlg.Controls.Add(body);
         DpiLayout.ApplyTree(dlg, _appliedDpiScale);
+        DpiLayout.RefreshWrappedLabels(body, Math.Max(DpiLayout.S(220, _appliedDpiScale), dlg.ClientSize.Width - dlg.Padding.Horizontal - DpiLayout.S(12, _appliedDpiScale)));
         dlg.ShowDialog(this);
     }
 

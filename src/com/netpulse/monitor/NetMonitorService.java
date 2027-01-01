@@ -534,6 +534,8 @@ public final class NetMonitorService extends Service {
 
         String policy = Prefs.getEffectiveScreenOffMode(this);
         if (Prefs.SCREEN_OFF_OFF.equals(policy)) {
+            OutageAlertManager.reset(this);
+            stopOutageWatch();
             cancelProbeSchedule();
             steadyProbeInFlight.set(false);
             screenOffPaused = true;
@@ -976,7 +978,8 @@ public final class NetMonitorService extends Service {
             SessionRecorder.recordSample(res);
             boolean steadyPhase = LiveState.getWarmupPhase() == LiveState.PHASE_IDLE;
             boolean connectedNet = hasActiveInternetNetwork();
-            OutageAlertManager.evaluate(this, res.qualityScore, !paused && LiveState.isRunning(), connectedNet, steadyPhase);
+            boolean activeProbing = !paused && !screenOffPaused && !noNetworkStandby && LiveState.isRunning();
+            OutageAlertManager.evaluate(this, res.qualityScore, activeProbing, connectedNet, steadyPhase);
             syncOutageWatch();
             if (LiveState.getWarmupPhase() != LiveState.PHASE_CALCULATING) {
                 updateNotification(res, false);
@@ -1024,7 +1027,7 @@ public final class NetMonitorService extends Service {
     }
 
     private synchronized void syncOutageWatch() {
-        if (!OutageAlertManager.hasPendingOutage() || paused || noNetworkStandby || !LiveState.isRunning()) {
+        if (!OutageAlertManager.hasPendingOutage() || paused || screenOffPaused || noNetworkStandby || !LiveState.isRunning()) {
             stopOutageWatch();
             return;
         }
@@ -1032,7 +1035,7 @@ public final class NetMonitorService extends Service {
         if (scheduler == null || scheduler.isShutdown()) return;
         outageWatchTask = scheduler.scheduleAtFixedRate(() -> {
             try {
-                boolean active = !paused && !noNetworkStandby && LiveState.isRunning();
+                boolean active = !paused && !screenOffPaused && !noNetworkStandby && LiveState.isRunning();
                 boolean steady = LiveState.getWarmupPhase() == LiveState.PHASE_IDLE;
                 boolean connected = hasActiveInternetNetwork();
                 OutageAlertManager.tick(this, active, connected, steady);

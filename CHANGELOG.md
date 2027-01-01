@@ -2,7 +2,20 @@
 
 All notable changes to **NetPulse** are documented in this file.
 
-Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 3.0 → 3.7`).
+Starting with **v2.0**, NetPulse uses simple `X.Y` versioning (`2.0 → 2.1 → … → 3.0 → 3.7 → 3.8`).
+
+---
+
+## [v3.8] — 2027-01-01
+
+### Cross-Platform Bug-Fix & Reliability Release (Android + Windows + Linux)
+- **Android**:
+  - **Outage Alert Reliability**: Fixed phantom alerts when locking the screen with default `Screen-Off = OFF` (resets pending outage timer & stops watch task when probing pauses). Switched `"Stop Alert"` notification action and swipe-dismiss to a non-exported `OutageAlertReceiver` (`PendingIntent.getBroadcast`) so stopping works reliably even when the app is backgrounded or the monitoring service is paused/stopped. Switching `Buzz`/`Sound`/`Both` now updates an active alert immediately, and silent/missing default alarm URIs safely fall back to the ALARM-stream `ToneGenerator`.
+  - **Flow Score Accuracy & Sync**: Preserved `-1` sentinel for untested `Stalls`/`DPI` signals (with `dpiTested` persistence) so MTU-only or Bufferbloat-only checks no longer display fake `Stalls 0 · DPI 0`. Fixed failed Smart Speedtests being ignored when an older non-stale snapshot existed. Resolved live network transport directly so pausing + toggling VPN immediately invalidates the old network's Flow Score. Added responsive scroll height and Persian-localized age labels in `FlowScoreDialog`.
+- **Windows**:
+  - **High-DPI & Resolution-Change Fixes**: Fixed `ModernButton`s inside `MakeButtonGrid` (`Dock = Fill`) keeping unscaled `28px`/`34px` heights at `125%–200%` DPI (now scaled via `MinimumSize.Height` from 96-DPI baselines). Eliminated double-scaling of help card padding/margins in `DiagnosticHelpForm` across repeated DPI/resolution changes. Fixed `SyncRootWidth()` resetting `_rootStack.Location` without honoring `AutoScrollPosition`. Guarded `ClampFormToWorkingArea` against `Maximized` windows and tiny working areas. Added `AutoScroll` and label wrapping to modal dialogs, and bumped version to `3.8` (Standalone & Lite `.exe`).
+- **Linux**:
+  - Bumped `linux/netpulse.py` to `3.8` for unified cross-platform release (`NetPulse-Linux-v3.8.py`).
 
 ---
 

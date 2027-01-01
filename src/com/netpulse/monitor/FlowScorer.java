@@ -451,15 +451,19 @@ public final class FlowScorer {
         }
 
         // 4. Stalls / DPI / MTU / Queue Health (20%)
-        if (hasSnap && (snap.healthTested || snap.mtuTested || snap.bloatDeltaMs >= 0
-                || snap.stallCount > 0 || snap.dpiResets > 0 || snap.mtuSuspected)) {
+        boolean dpiTested = hasSnap && (snap.stallCount >= 0 || snap.dpiResets >= 0);
+        if (hasSnap && (snap.healthTested || dpiTested || snap.mtuTested || snap.bloatDeltaMs >= 0
+                || snap.mtuSuspected)) {
             int sub = (int) Math.round(scoreHealth(snap.stallCount, snap.dpiResets, snap.mtuSuspected, snap.bloatDeltaMs));
             StringBuilder raw = new StringBuilder();
-            raw.append("Stalls ").append(Math.max(0, snap.stallCount));
-            raw.append(" · DPI ").append(Math.max(0, snap.dpiResets));
-            if (snap.mtuSuspected) raw.append(" · MTU drop");
-            else if (snap.mtuTested) raw.append(" · MTU ok");
-            if (snap.bloatDeltaMs >= 0) raw.append(" · Queue +").append(snap.bloatDeltaMs).append("ms");
+            if (dpiTested) {
+                raw.append("Stalls ").append(Math.max(0, snap.stallCount));
+                raw.append(" · DPI ").append(Math.max(0, snap.dpiResets));
+            }
+            if (snap.mtuSuspected) appendNote(raw, "MTU drop");
+            else if (snap.mtuTested) appendNote(raw, "MTU ok");
+            if (snap.bloatDeltaMs >= 0) appendNote(raw, "Queue +" + snap.bloatDeltaMs + "ms");
+            if (raw.length() == 0) raw.append("Partial check");
             list.add(new FactorBreakdown(
                     "health",
                     "Stalls / DPI / MTU / Queue",
@@ -594,7 +598,7 @@ public final class FlowScorer {
                     "International throughput failed",
                     in.singleMbps, in.multiMbps, in.domesticMbps,
                     in.burstMbps, in.plateauMbps, in.dropRatio, in.steadyCv,
-                    Math.max(0, in.stallCount), Math.max(0, in.dpiResets), in.mtuSuspected, in.vpnOn,
+                    in.stallCount, in.dpiResets, in.mtuSuspected, in.vpnOn,
                     in.bloatDeltaMs, in.bloatSide, in.baselineMbps, in.transportBase,
                     healthTested, in.mtuTested);
             save(ctx, fail);
@@ -667,7 +671,7 @@ public final class FlowScorer {
                 note.toString(),
                 in.singleMbps, in.multiMbps, in.domesticMbps,
                 in.burstMbps, in.plateauMbps, in.dropRatio, in.steadyCv,
-                Math.max(0, in.stallCount), Math.max(0, in.dpiResets), in.mtuSuspected, in.vpnOn,
+                in.stallCount, in.dpiResets, in.mtuSuspected, in.vpnOn,
                 in.bloatDeltaMs, in.bloatSide, in.baselineMbps, in.transportBase,
                 healthTested, in.mtuTested);
         save(ctx, snap);
@@ -753,9 +757,20 @@ public final class FlowScorer {
     }
 
     public static String formatAge(long tsMs, boolean stale) {
+        return formatAge(tsMs, stale, false);
+    }
+
+    public static String formatAge(long tsMs, boolean stale, boolean fa) {
         if (tsMs <= 0) return "";
         long sec = Math.max(0L, (System.currentTimeMillis() - tsMs) / 1000L);
         String base;
+        if (fa) {
+            if (sec < 60) base = "لحظاتی پیش";
+            else if (sec < 3600) base = (sec / 60) + " دقیقه پیش";
+            else if (sec < 86400) base = (sec / 3600) + " ساعت پیش";
+            else base = (sec / 86400) + " روز پیش";
+            return stale ? ("قدیمی · " + base) : base;
+        }
         if (sec < 60) base = "just now";
         else if (sec < 3600) base = (sec / 60) + "m ago";
         else if (sec < 86400) base = (sec / 3600) + "h ago";
@@ -788,6 +803,7 @@ public final class FlowScorer {
             o.put("baseMbps", s.baselineMbps);
             o.put("trBase", s.transportBase);
             o.put("healthTested", s.healthTested);
+            o.put("dpiTested", (s.stallCount >= 0 || s.dpiResets >= 0));
             o.put("mtuTested", s.mtuTested);
             SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
             sp.edit().putString(KEY_JSON, o.toString()).apply();
@@ -802,8 +818,12 @@ public final class FlowScorer {
             JSONObject o = new JSONObject(raw);
             long ts = o.optLong("ts", 0L);
             boolean stale = (System.currentTimeMillis() - ts) >= STALE_AFTER_MS;
-            int stalls = o.optInt("stalls", 0);
-            int dpi = o.optInt("dpi", 0);
+            int rawStalls = o.optInt("stalls", -1);
+            int rawDpi = o.optInt("dpi", -1);
+            boolean hasDpiFlag = o.has("dpiTested");
+            boolean dpiTested = hasDpiFlag ? o.optBoolean("dpiTested", false) : (rawStalls > 0 || rawDpi > 0);
+            int stalls = dpiTested ? Math.max(0, rawStalls) : -1;
+            int dpi = dpiTested ? Math.max(0, rawDpi) : -1;
             int bloatMs = o.optInt("bloatMs", -1);
             boolean mtu = o.optBoolean("mtu", false);
             return new FlowSnapshot(
@@ -828,7 +848,7 @@ public final class FlowScorer {
                     o.optString("bloatSide", ""),
                     o.optDouble("baseMbps", -1),
                     o.optString("trBase", "Mobile"),
-                    o.optBoolean("healthTested", (stalls > 0 || dpi > 0 || bloatMs >= 0)),
+                    o.optBoolean("healthTested", (dpiTested || bloatMs >= 0)),
                     o.optBoolean("mtuTested", mtu)
             );
         } catch (Throwable ignored) {

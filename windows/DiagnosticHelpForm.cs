@@ -202,7 +202,6 @@ public sealed class DiagnosticHelpForm : Form
         _content.Controls.Clear();
 
         var sections = _isPersian ? GetPersianSections() : GetEnglishSections();
-        int padH = DpiLayout.S(28, _appliedScale);
         int cardW = Math.Max(DpiLayout.S(240, _appliedScale), _content.ClientSize.Width - DpiLayout.S(36, _appliedScale));
 
         foreach (var (key, title, body) in sections)
@@ -216,8 +215,8 @@ public sealed class DiagnosticHelpForm : Form
                 Width = cardW,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = DpiLayout.S(new Padding(12, 10, 12, 10), _appliedScale),
-                Margin = DpiLayout.S(new Padding(0, 0, 0, 8), _appliedScale),
+                Padding = new Padding(12, 10, 12, 10),
+                Margin = new Padding(0, 0, 0, 8),
                 RightToLeft = _isPersian ? RightToLeft.Yes : RightToLeft.No
             };
 
@@ -238,8 +237,7 @@ public sealed class DiagnosticHelpForm : Form
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold),
                 ForeColor = AccentCyan,
                 AutoSize = true,
-                MaximumSize = new Size(Math.Max(120, cardW - padH), 0),
-                Margin = DpiLayout.S(new Padding(0, 0, 0, 5), _appliedScale),
+                Margin = new Padding(0, 0, 0, 5),
                 RightToLeft = _isPersian ? RightToLeft.Yes : RightToLeft.No
             };
             var lblB = new Label
@@ -248,7 +246,6 @@ public sealed class DiagnosticHelpForm : Form
                 Font = new Font("Segoe UI", 9.2f),
                 ForeColor = FgSecondary,
                 AutoSize = true,
-                MaximumSize = new Size(Math.Max(120, cardW - padH), 0),
                 Margin = new Padding(0),
                 RightToLeft = _isPersian ? RightToLeft.Yes : RightToLeft.No
             };
@@ -259,7 +256,10 @@ public sealed class DiagnosticHelpForm : Form
             _content.Controls.Add(card);
         }
 
-        _content.ResumeLayout();
+        // Capture 96-DPI baselines once and scale dynamically to avoid double-scaling on DPI/resolution change.
+        DpiLayout.ApplyTree(_content, _appliedScale);
+        ResizeCards();
+        _content.ResumeLayout(true);
     }
 
     private void ResizeCards()

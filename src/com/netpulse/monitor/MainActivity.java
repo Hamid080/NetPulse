@@ -860,16 +860,19 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         btnNormOutageBuzz = makeChoiceButton("Buzz");
         btnNormOutageBuzz.setOnClickListener(v -> {
             Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BUZZ);
+            OutageAlertManager.onSettingsChanged(this);
             refreshConfigButtons();
         });
         btnNormOutageSound = makeChoiceButton("Sound");
         btnNormOutageSound.setOnClickListener(v -> {
             Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_SOUND);
+            OutageAlertManager.onSettingsChanged(this);
             refreshConfigButtons();
         });
         btnNormOutageBoth = makeChoiceButton("Both");
         btnNormOutageBoth.setOnClickListener(v -> {
             Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BOTH);
+            OutageAlertManager.onSettingsChanged(this);
             refreshConfigButtons();
         });
         normOutageModeRow.addView(btnNormOutageBuzz, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1234,16 +1237,19 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         btnProOutageBuzz = makeChoiceButton("Buzz");
         btnProOutageBuzz.setOnClickListener(v -> {
             Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BUZZ);
+            OutageAlertManager.onSettingsChanged(this);
             refreshConfigButtons();
         });
         btnProOutageSound = makeChoiceButton("Sound");
         btnProOutageSound.setOnClickListener(v -> {
             Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_SOUND);
+            OutageAlertManager.onSettingsChanged(this);
             refreshConfigButtons();
         });
         btnProOutageBoth = makeChoiceButton("Both");
         btnProOutageBoth.setOnClickListener(v -> {
             Prefs.setOutageAlertMode(this, Prefs.OUTAGE_MODE_BOTH);
+            OutageAlertManager.onSettingsChanged(this);
             refreshConfigButtons();
         });
         proOutageModeRow.addView(btnProOutageBuzz, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1564,7 +1570,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         box.setBackground(makeRoundedBg(0xFF0F172A, 0xFF334155, dp(18)));
 
         box.addView(makeText("Reset to Defaults?", 17, 0xFFF8FAFC, true), lpMatchWrap(0, 0, 0, dp(8)));
-        TextView msg = makeText("Restore target, probe interval, averaging, speed, status bar icon, auto-refresh, and screen-off settings to their defaults?", 13, 0xFFCBD5E1, false);
+        TextView msg = makeText("Restore target, probe interval, averaging, speed, status bar icon, auto-refresh, screen-off, and outage alert settings to their defaults?", 13, 0xFFCBD5E1, false);
         msg.setLineSpacing(dp(2), 1f);
         box.addView(msg, lpMatchWrap(0, 0, 0, dp(16)));
 
@@ -3124,7 +3130,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
             in.plateauMbps = existing.plateauMbps;
             in.dropRatio = existing.dropRatio;
             in.steadyCv = existing.steadyCv;
-            if (existing.healthTested) {
+            if (existing.stallCount >= 0 || existing.dpiResets >= 0) {
                 in.stallCount = existing.stallCount;
                 in.dpiResets = existing.dpiResets;
             }
@@ -3146,10 +3152,22 @@ public final class MainActivity extends Activity implements LiveState.Listener {
 
         if (lastSpeedResult != null) {
             attemptedIntl = true;
-            if (lastSpeedResult.singleMbps > 0) in.singleMbps = lastSpeedResult.singleMbps;
-            if (lastSpeedResult.multiMbps > 0) in.multiMbps = lastSpeedResult.multiMbps;
-            if (lastSpeedResult.singleMbps > 0 || lastSpeedResult.multiMbps > 0) anyIntlOk = true;
-            else if (existing == null || existing.stale) anyIntlOk = false;
+            if (lastSpeedResult.singleMbps > 0 || lastSpeedResult.multiMbps > 0) {
+                if (lastSpeedResult.singleMbps > 0) in.singleMbps = lastSpeedResult.singleMbps;
+                if (lastSpeedResult.multiMbps > 0) in.multiMbps = lastSpeedResult.multiMbps;
+                anyIntlOk = true;
+            } else {
+                // Explicit failed speedtest overrides stale prior snapshot speeds.
+                in.singleMbps = -1;
+                in.multiMbps = -1;
+                if (lastShapingResult == null || !lastShapingResult.ok) {
+                    in.burstMbps = -1;
+                    in.plateauMbps = -1;
+                    in.dropRatio = -1;
+                    in.steadyCv = -1;
+                }
+                anyIntlOk = false;
+            }
         }
         if (lastShapingResult != null && lastShapingResult.ok) {
             attemptedIntl = true;
@@ -3448,9 +3466,17 @@ public final class MainActivity extends Activity implements LiveState.Listener {
         );
     }
 
+    private String resolveActiveTransport(ProbeResult live) {
+        String detected = NetworkProber.detectTransport(this);
+        if (detected != null && !detected.isEmpty() && !"Unknown".equals(detected)) {
+            return detected;
+        }
+        return (live != null && live.transportLabel != null) ? live.transportLabel : "Unknown";
+    }
+
     private void openFlowScoreDialog() {
         ProbeResult live = LiveState.getLatest();
-        String tr = live != null ? live.transportLabel : NetworkProber.detectTransport(this);
+        String tr = resolveActiveTransport(live);
         ensureFlowContext(tr);
         FlowScorer.FlowEvaluation eval = evaluateCurrentFlow(live, tr);
         FlowScoreDialog.show(this, eval, new FlowScoreDialog.Actions() {
@@ -3498,7 +3524,7 @@ public final class MainActivity extends Activity implements LiveState.Listener {
     private void refreshFlowAndVerdictUi() {
         if (isFinishing() || isDestroyed()) return;
         ProbeResult live = LiveState.getLatest();
-        String tr = live != null ? live.transportLabel : NetworkProber.detectTransport(this);
+        String tr = resolveActiveTransport(live);
         FlowScorer.FlowEvaluation eval = evaluateCurrentFlow(live, tr);
 
         int fc;

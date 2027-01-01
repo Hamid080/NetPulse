@@ -59,10 +59,12 @@ public final class FlowScoreDialog {
         heroCard.setBackground(makeRounded(ctx, 0xFF131B2E, 0xFF1E293B, 12));
         root.addView(heroCard, lpMatchWrap(ctx, 0, 0, 0, 10));
 
-        // Scrollable Breakdown Content
+        // Scrollable Breakdown Content (responsive height for short/landscape screens)
         ScrollView scroll = new ScrollView(ctx);
+        int maxScrollH = Math.min(dp(ctx, 380), Math.max(dp(ctx, 180),
+                Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.48f)));
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 355));
+                ViewGroup.LayoutParams.MATCH_PARENT, maxScrollH);
         scrollLp.bottomMargin = dp(ctx, 10);
         root.addView(scroll, scrollLp);
 
@@ -160,7 +162,7 @@ public final class FlowScoreDialog {
             // Two-layer sync explanation line
             String layerLine;
             if (FlowScorer.MODE_HYBRID.equals(eval.mode)) {
-                String snapAge = FlowScorer.formatAge(eval.snapshotTimestampMs, eval.stale);
+                String snapAge = FlowScorer.formatAge(eval.snapshotTimestampMs, eval.stale, fa);
                 String adjStr = eval.liveAdjustment == 0
                         ? (fa ? "۰ (سالم)" : "0 (healthy)")
                         : (eval.liveAdjustment > 0 ? ("+" + eval.liveAdjustment) : String.valueOf(eval.liveAdjustment));
@@ -172,7 +174,7 @@ public final class FlowScoreDialog {
                         ? "هنوز تست تشخیصی کامل اجرا نشده؛ امتیاز فعلی از پروب‌های زنده محاسبه می‌شود و با اجرای تست کامل دقیق‌تر می‌شود."
                         : "No diagnostic snapshot yet — temporarily driven by live probes. Run Full Check to add throughput, shaping & DPI.";
             } else if (FlowScorer.MODE_SNAPSHOT.equals(eval.mode)) {
-                String snapAge = FlowScorer.formatAge(eval.snapshotTimestampMs, eval.stale);
+                String snapAge = FlowScorer.formatAge(eval.snapshotTimestampMs, eval.stale, fa);
                 layerLine = fa
                         ? ("پایه ذخیره‌شده: " + eval.snapshotScore + "٪ (" + snapAge + ")  •  پروب زنده فعال نیست.")
                         : ("Saved snapshot: " + eval.snapshotScore + "% (" + snapAge + ")  •  Live probe not currently active.");
@@ -216,7 +218,9 @@ public final class FlowScoreDialog {
                 rTop.addView(tvName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
                 String tagTxt = f.sourceTag;
-                if (!f.sourceAge.isEmpty() && !"live".equals(f.sourceAge)
+                if (("SNAPSHOT".equals(f.sourceTag) || "STALE".equals(f.sourceTag)) && eval.snapshotTimestampMs > 0) {
+                    tagTxt = f.sourceTag + " (" + FlowScorer.formatAge(eval.snapshotTimestampMs, eval.stale, fa) + ")";
+                } else if (!f.sourceAge.isEmpty() && !"live".equals(f.sourceAge)
                         && ("SNAPSHOT".equals(f.sourceTag) || "STALE".equals(f.sourceTag))) {
                     tagTxt = f.sourceTag + " (" + f.sourceAge + ")";
                 }

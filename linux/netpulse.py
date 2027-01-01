@@ -28,7 +28,7 @@ import time
 import urllib.request
 import webbrowser
 
-VERSION = "3.7"
+VERSION = "3.8"
 USER_AGENT = f"NetPulse/{VERSION}"
 IPV4_RE = re.compile(r"\b(\d{1,3}\.\d{1,3})\.(\d{1,3}\.\d{1,3})\b")
 

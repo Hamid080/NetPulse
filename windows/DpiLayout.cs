@@ -22,14 +22,9 @@ public static class DpiLayout
         public Padding BaseMargin;
         public bool ScaleWidth;
         public bool ScaleHeight;
+        public bool ScaleFillMinHeight;
         public bool ScaleMaxWidth;
         public bool ScaleMaxHeight;
-        public int BaseCornerRadius;
-        public float BaseBorderWidth;
-        public bool HasRounded;
-        public string FontFamilyName = "";
-        public float FontSizePt;
-        public FontStyle FontStyle;
     }
 
     private static readonly ConditionalWeakTable<Control, BaseMetrics> Metrics = new();
@@ -75,6 +70,14 @@ public static class DpiLayout
 
         bool scaleW = forceScaleWidth ?? (!c.AutoSize && !isDockFill && !isDockTopBottom && c is not Form);
         bool scaleH = forceScaleHeight ?? (!c.AutoSize && !isDockFill && !isDockLeftRight && c is not Form);
+        bool scaleFillMinH = false;
+
+        // ModernButtons placed in AutoSize TableLayoutPanel rows with Dock=Fill (e.g. MakeButtonGrid)
+        // must still scale their height with DPI so text never gets cramped or clipped at 125%-200%.
+        if (c is ModernButton && isDockFill && c.Parent is TableLayoutPanel parentTlp && parentTlp.AutoSize && c.Height > 0)
+        {
+            scaleFillMinH = true;
+        }
 
         // Preserve explicit sizes for AutoSize-disabled containers/buttons/charts/inputs
         if (c is Label or LinkLabel or TableLayoutPanel or FlowLayoutPanel)
@@ -101,25 +104,10 @@ public static class DpiLayout
             BaseMargin = c.Margin,
             ScaleWidth = scaleW,
             ScaleHeight = scaleH,
+            ScaleFillMinHeight = scaleFillMinH,
             ScaleMaxWidth = c.MaximumSize.Width > 0,
-            ScaleMaxHeight = c.MaximumSize.Height > 0,
-            FontFamilyName = c.Font?.FontFamily.Name ?? "Segoe UI",
-            FontSizePt = c.Font?.SizeInPoints ?? 9.5f,
-            FontStyle = c.Font?.Style ?? FontStyle.Regular
+            ScaleMaxHeight = c.MaximumSize.Height > 0
         };
-
-        if (c is RoundedCard card)
-        {
-            m.HasRounded = true;
-            m.BaseCornerRadius = card.CornerRadius;
-            m.BaseBorderWidth = card.BorderWidth;
-        }
-        else if (c is ModernButton mb)
-        {
-            m.HasRounded = true;
-            m.BaseCornerRadius = mb.CornerRadius;
-            m.BaseBorderWidth = 1f;
-        }
 
         Metrics.Add(c, m);
     }
@@ -174,6 +162,13 @@ public static class DpiLayout
         if (m.BaseMinSize.Width > 0 || m.BaseMinSize.Height > 0)
         {
             c.MinimumSize = S(m.BaseMinSize, scale);
+        }
+        if (m.ScaleFillMinHeight && m.BaseHeight > 0)
+        {
+            int h = S(m.BaseHeight, scale);
+            int minW = m.BaseMinSize.Width > 0 ? S(m.BaseMinSize.Width, scale) : 0;
+            c.MinimumSize = new Size(minW, Math.Max(c.MinimumSize.Height, h));
+            if (c.Height != h) c.Height = h;
         }
         if (m.ScaleMaxWidth || m.ScaleMaxHeight)
         {
@@ -232,9 +227,13 @@ public static class DpiLayout
         try { wa = Screen.FromControl(form).WorkingArea; }
         catch { wa = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 720); }
 
-        int targetMinW = Math.Min(S(baseMinW, scale), Math.Max(320, wa.Width - 20));
-        int targetMinH = Math.Min(S(baseMinH, scale), Math.Max(320, wa.Height - 20));
+        int maxAllowedW = Math.Max(200, wa.Width);
+        int maxAllowedH = Math.Max(200, wa.Height);
+        int targetMinW = Math.Min(S(baseMinW, scale), maxAllowedW);
+        int targetMinH = Math.Min(S(baseMinH, scale), maxAllowedH);
         form.MinimumSize = new Size(targetMinW, targetMinH);
+
+        if (form.WindowState != FormWindowState.Normal) return;
 
         int w = Math.Min(Math.Max(form.Width, targetMinW), wa.Width);
         int h = Math.Min(Math.Max(form.Height, targetMinH), wa.Height);
@@ -245,7 +244,8 @@ public static class DpiLayout
         if (x < wa.Left) x = wa.Left;
         if (y < wa.Top) y = wa.Top;
 
-        form.Bounds = new Rectangle(x, y, w, h);
+        var newBounds = new Rectangle(x, y, w, h);
+        if (form.Bounds != newBounds) form.Bounds = newBounds;
     }
 
     /// <summary>
