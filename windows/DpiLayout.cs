@@ -159,7 +159,7 @@ public static class DpiLayout
         c.Padding = S(m.BasePadding, scale);
         c.Margin = S(m.BaseMargin, scale);
 
-        if (m.BaseMinSize.Width > 0 || m.BaseMinSize.Height > 0)
+        if (c is not Form && (m.BaseMinSize.Width > 0 || m.BaseMinSize.Height > 0))
         {
             c.MinimumSize = S(m.BaseMinSize, scale);
         }
@@ -171,7 +171,7 @@ public static class DpiLayout
             c.MinimumSize = new Size(minW, Math.Max(minH, h));
             if (c.Height != h) c.Height = h;
         }
-        if (m.ScaleMaxWidth || m.ScaleMaxHeight)
+        if (c is not Form && (m.ScaleMaxWidth || m.ScaleMaxHeight))
         {
             c.MaximumSize = new Size(
                 m.ScaleMaxWidth ? S(m.BaseMaxSize.Width, scale) : m.BaseMaxSize.Width,
@@ -268,6 +268,28 @@ public static class DpiLayout
             else if (child is RoundedCard or TableLayoutPanel)
             {
                 int inner = Math.Max(40, maxInnerWidth - child.Padding.Horizontal - child.Margin.Horizontal);
+                if (child is TableLayoutPanel subTlp && subTlp.ColumnCount > 1 && subTlp.ColumnStyles.Count == subTlp.ColumnCount)
+                {
+                    bool allPercent = true;
+                    float totalPct = 0f;
+                    foreach (ColumnStyle cs in subTlp.ColumnStyles)
+                    {
+                        if (cs.SizeType != SizeType.Percent || cs.Width <= 0f) { allPercent = false; break; }
+                        totalPct += cs.Width;
+                    }
+                    if (allPercent && totalPct > 0f)
+                    {
+                        foreach (Control cell in subTlp.Controls)
+                        {
+                            if (cell is not (RoundedCard or TableLayoutPanel)) continue;
+                            int col = subTlp.GetColumn(cell);
+                            float pct = col >= 0 && col < subTlp.ColumnStyles.Count ? subTlp.ColumnStyles[col].Width : 0f;
+                            int cellW = Math.Max(40, (int)Math.Round(inner * (pct / totalPct)) - cell.Padding.Horizontal - cell.Margin.Horizontal);
+                            RefreshWrappedLabels(cell, cellW);
+                        }
+                        continue;
+                    }
+                }
                 RefreshWrappedLabels(child, inner);
             }
         }

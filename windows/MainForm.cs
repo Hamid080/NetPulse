@@ -477,6 +477,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgRoot,
             Margin = new Padding(0, 0, 0, 10)
         };
@@ -558,6 +559,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 2)
         };
@@ -614,6 +616,7 @@ public sealed class MainForm : Form
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
             Visible = false,
             Margin = new Padding(0, 0, 0, 4)
@@ -651,6 +654,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 10)
         };
@@ -707,6 +711,7 @@ public sealed class MainForm : Form
             _toolsExpandedInNormal = !_toolsExpandedInNormal;
             _toolsBody.Visible = _toolsExpandedInNormal;
             _btnToolsHeader.Text = _toolsExpandedInNormal ? "Speed Burst & Exit IP ▾" : "Speed Burst & Exit IP ▸";
+            ScheduleRelayout(clampWindow: false);
         };
         AddStackRow(toolsWrap, _btnToolsHeader);
 
@@ -736,7 +741,7 @@ public sealed class MainForm : Form
         _btnCheckIp.Click += async (_, _) => await RunDiagAsync(() => NetworkProber.CheckPublicIpAndVpnAsync(), "Checking exit IP & Mullvad status…");
         AddStackRow(_toolsBody, MakeButtonGrid(_btnDlBurst, _btnUlBurst, _btnCheckIp));
 
-        var diagBox = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 8, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10, 8, 10, 8), Margin = new Padding(0, 2, 0, 0) };
+        var diagBox = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 8, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10, 8, 10, 8), Margin = new Padding(0, 2, 0, 0) };
         _lblDiagOutput = new Label
         {
             Text = "Tap a diagnostic button to run a one-shot test.",
@@ -759,7 +764,7 @@ public sealed class MainForm : Form
         _sessionCard = sessCard;
         AddStackRow(sessBody, new Label { Text = "Session Recorder & Logs", Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = AccentCyan, AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
 
-        var recRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Top, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 8) };
+        var recRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 8) };
         recRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         recRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         _btnRecToggle = MakePillButton("● Start Recording", Color.FromArgb(0x7F, 0x1D, 0x1D), Color.FromArgb(0x99, 0x1B, 0x1B), Color.White, 148);
@@ -810,7 +815,7 @@ public sealed class MainForm : Form
         var (probeCard, probeBody) = MakeCollapsibleCard("Probing & Target");
         AddStackRow(probeBody, MakeFieldLabel("Target IP or Domain (:port optional)"));
 
-        var tgtRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Top, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 6) };
+        var tgtRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 6) };
         tgtRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         tgtRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var txtWrap = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 8, Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 6), Margin = new Padding(0, 0, 8, 0), Height = 34, MinimumSize = new Size(0, 34) };
@@ -959,6 +964,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgRoot,
             Margin = new Padding(2, 4, 2, 8)
         };
@@ -1192,13 +1198,15 @@ public sealed class MainForm : Form
         if (logs.Count == 0)
         {
             AddStackRow(_savedLogsTable, new Label { Text = "No saved recordings yet. Tap Start Recording to log a session.", Font = new Font("Segoe UI", 8.5f), ForeColor = FgMuted, AutoSize = true });
-            _savedLogsTable.ResumeLayout();
+            DpiLayout.ApplyTree(_savedLogsTable, _appliedDpiScale);
+            _savedLogsTable.ResumeLayout(true);
+            ScheduleRelayout(clampWindow: false);
             return;
         }
 
         foreach (var log in logs)
         {
-            var itemCard = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 9, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(10), Margin = new Padding(0, 0, 0, 8) };
+            var itemCard = new RoundedCard { FillColor = BgTile, BorderColor = BorderSubtle, CornerRadius = 9, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10), Margin = new Padding(0, 0, 0, 8) };
             var inner = MakeInnerStack();
 
             string title = string.IsNullOrEmpty(log.Label)
@@ -1267,6 +1275,8 @@ public sealed class MainForm : Form
         {
             try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { }
             DpiLayout.ClampFormToWorkingArea(dlg, 470, 355, _appliedDpiScale);
+            if (dlg.Controls.Count > 0)
+                DpiLayout.RefreshWrappedLabels(dlg.Controls[0], Math.Max(DpiLayout.S(220, _appliedDpiScale), dlg.ClientSize.Width - dlg.Padding.Horizontal - DpiLayout.S(12, _appliedDpiScale)));
         };
 
         var body = MakeInnerStack();
@@ -1275,7 +1285,7 @@ public sealed class MainForm : Form
 
         string rdRange = log.AvgRealMs > 0 ? $"{log.AvgRealMs}ms  (min {log.MinRealMs} / p95 {log.P95RealMs} / max {log.MaxRealMs})" : "--";
         string tcpRange = log.AvgTcpMs > 0 ? $"{log.AvgTcpMs}ms  (min {log.MinTcpMs} / p95 {log.P95TcpMs} / max {log.MaxTcpMs})" : "--";
-        var statBox = new RoundedCard { FillColor = BgCard, BorderColor = BorderSubtle, CornerRadius = 10, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 12) };
+        var statBox = new RoundedCard { FillColor = BgCard, BorderColor = BorderSubtle, CornerRadius = 10, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 12) };
         statBox.Controls.Add(new Label
         {
             Text = $"RD:    {rdRange}\nTCP:   {tcpRange}\nJit:   {log.AvgJitterMs} ms   |   Loss: {log.AvgLossPct}%",
@@ -1362,12 +1372,14 @@ public sealed class MainForm : Form
         {
             try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { }
             DpiLayout.ClampFormToWorkingArea(dlg, 460, 275, _appliedDpiScale);
+            if (dlg.Controls.Count > 0)
+                DpiLayout.RefreshWrappedLabels(dlg.Controls[0], Math.Max(DpiLayout.S(220, _appliedDpiScale), dlg.ClientSize.Width - dlg.Padding.Horizontal - DpiLayout.S(12, _appliedDpiScale)));
         };
 
         var body = MakeInnerStack();
         AddStackRow(body, new Label { Text = "Fresh single-socket TCP + HTTPS probe to 4 servers in parallel:", Font = new Font("Segoe UI", 9f), ForeColor = FgSecondary, AutoSize = true, Margin = new Padding(0, 0, 0, 10) });
 
-        var box = new RoundedCard { FillColor = BgCard, BorderColor = BorderSubtle, CornerRadius = 10, Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 12) };
+        var box = new RoundedCard { FillColor = BgCard, BorderColor = BorderSubtle, CornerRadius = 10, Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12), Margin = new Padding(0, 0, 0, 12) };
         var boxInner = MakeInnerStack();
         var rows = new Label[targets.Length];
         for (int i = 0; i < targets.Length; i++)
@@ -1438,6 +1450,8 @@ public sealed class MainForm : Form
         {
             try { int d = 1; DwmSetWindowAttribute(dlg.Handle, 20, ref d, sizeof(int)); } catch { }
             DpiLayout.ClampFormToWorkingArea(dlg, 450, 250, _appliedDpiScale);
+            if (dlg.Controls.Count > 0)
+                DpiLayout.RefreshWrappedLabels(dlg.Controls[0], Math.Max(DpiLayout.S(220, _appliedDpiScale), dlg.ClientSize.Width - dlg.Padding.Horizontal - DpiLayout.S(12, _appliedDpiScale)));
         };
 
         var body = MakeInnerStack();
@@ -1570,6 +1584,7 @@ public sealed class MainForm : Form
         for (int i = 0; i < _burstSizes.Length; i++) StyleChoice(_burstBtns[i], _burstSizes[i] == _prefs.BurstMb);
         _btnDlBurst.Text = $"↓ Download ({_prefs.BurstMb}MB)";
         _btnUlBurst.Text = $"↑ Upload ({_prefs.BurstMb}MB)";
+        ScheduleRelayout(clampWindow: false);
     }
 
     // ============================================================
@@ -1658,6 +1673,7 @@ public sealed class MainForm : Form
             CornerRadius = 10,
             Dock = DockStyle.Fill,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(10, 8, 10, 9),
             Margin = new Padding(isFirst ? 0 : 4, 0, isLast ? 0 : 4, 0)
         };
@@ -1668,6 +1684,7 @@ public sealed class MainForm : Form
             RowCount = 2,
             Dock = DockStyle.Fill,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgTile,
             Margin = new Padding(0)
         };
@@ -1708,6 +1725,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 8)
         };
@@ -1792,6 +1810,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 4)
         };
@@ -1874,6 +1893,7 @@ public sealed class MainForm : Form
             RowCount = 1,
             Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Color.Transparent,
             Margin = new Padding(0, 0, 0, 4)
         };

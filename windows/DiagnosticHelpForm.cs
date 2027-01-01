@@ -30,7 +30,10 @@ public sealed class DiagnosticHelpForm : Form
     private readonly ModernButton _btnFa;
     private readonly ModernButton _btnClose;
     private readonly FlowLayoutPanel _content;
+    private readonly Font _cardTitleFont = new("Segoe UI", 10f, FontStyle.Bold);
+    private readonly Font _cardBodyFont = new("Segoe UI", 9.2f);
     private bool _isPersian;
+    private bool _isResizingCards;
     private float _appliedScale = 1f;
 
     public DiagnosticHelpForm(string? focusTopic = null)
@@ -151,15 +154,23 @@ public sealed class DiagnosticHelpForm : Form
         base.OnDpiChanged(e);
         if (IsDisposed) return;
         _appliedScale = Math.Clamp(e.DeviceDpiNew / 96f, 0.75f, 3.5f);
-        if (WindowState == FormWindowState.Normal && e.SuggestedRectangle.Width > 0 && e.SuggestedRectangle.Height > 0)
+        SuspendLayout();
+        try
         {
-            MinimumSize = Size.Empty;
-            Bounds = e.SuggestedRectangle;
+            if (WindowState == FormWindowState.Normal && e.SuggestedRectangle.Width > 0 && e.SuggestedRectangle.Height > 0)
+            {
+                MinimumSize = Size.Empty;
+                Bounds = e.SuggestedRectangle;
+            }
+            DpiLayout.ApplyTree(this, _appliedScale);
+            DpiLayout.ClampFormToWorkingArea(this, BaseHelpMinW, BaseHelpMinH, _appliedScale);
+            ResizeCards();
         }
-        DpiLayout.ApplyTree(this, _appliedScale);
-        DpiLayout.ClampFormToWorkingArea(this, BaseHelpMinW, BaseHelpMinH, _appliedScale);
-        ResizeCards();
-        Invalidate(true);
+        finally
+        {
+            ResumeLayout(true);
+            Invalidate(true);
+        }
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
@@ -186,6 +197,16 @@ public sealed class DiagnosticHelpForm : Form
         base.OnFormClosed(e);
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            _cardTitleFont.Dispose();
+            _cardBodyFont.Dispose();
+        }
+    }
+
     private void RenderSections()
     {
         _btnEn.FillColor = !_isPersian ? BgActive : BgBtn;
@@ -202,10 +223,12 @@ public sealed class DiagnosticHelpForm : Form
         _btnClose.Text = _isPersian ? "بستن" : "Close";
 
         _content.SuspendLayout();
+        var oldCards = _content.Controls.Cast<Control>().ToList();
         _content.Controls.Clear();
+        foreach (var old in oldCards) old.Dispose();
 
         var sections = _isPersian ? GetPersianSections() : GetEnglishSections();
-        int cardW = Math.Max(DpiLayout.S(240, _appliedScale), _content.ClientSize.Width - DpiLayout.S(36, _appliedScale));
+        int cardW = Math.Max(DpiLayout.S(240, _appliedScale), _content.ClientSize.Width - _content.Padding.Horizontal - DpiLayout.S(8, _appliedScale));
 
         foreach (var (key, title, body) in sections)
         {
@@ -229,6 +252,7 @@ public sealed class DiagnosticHelpForm : Form
                 RowCount = 2,
                 Dock = DockStyle.Fill,
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = Color.Transparent,
                 RightToLeft = _isPersian ? RightToLeft.Yes : RightToLeft.No
             };
@@ -237,7 +261,7 @@ public sealed class DiagnosticHelpForm : Form
             var lblH = new Label
             {
                 Text = title,
-                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                Font = _cardTitleFont,
                 ForeColor = AccentCyan,
                 AutoSize = true,
                 Margin = new Padding(0, 0, 0, 5),
@@ -246,7 +270,7 @@ public sealed class DiagnosticHelpForm : Form
             var lblB = new Label
             {
                 Text = body,
-                Font = new Font("Segoe UI", 9.2f),
+                Font = _cardBodyFont,
                 ForeColor = FgSecondary,
                 AutoSize = true,
                 Margin = new Padding(0),
@@ -267,16 +291,35 @@ public sealed class DiagnosticHelpForm : Form
 
     private void ResizeCards()
     {
-        int padH = DpiLayout.S(28, _appliedScale);
-        int cardW = Math.Max(DpiLayout.S(240, _appliedScale), _content.ClientSize.Width - DpiLayout.S(36, _appliedScale));
-        foreach (Control c in _content.Controls)
+        if (_isResizingCards || IsDisposed || _content == null) return;
+        _isResizingCards = true;
+        try
         {
-            c.Width = cardW;
-            if (c.Controls.Count > 0 && c.Controls[0] is TableLayoutPanel tbl)
+            int padH = DpiLayout.S(32, _appliedScale);
+            int cardW = Math.Max(DpiLayout.S(240, _appliedScale), _content.ClientSize.Width - _content.Padding.Horizontal - DpiLayout.S(8, _appliedScale));
+            _content.SuspendLayout();
+            try
             {
-                foreach (Control child in tbl.Controls)
-                    child.MaximumSize = new Size(Math.Max(120, cardW - padH), 0);
+                foreach (Control c in _content.Controls)
+                {
+                    c.MinimumSize = new Size(cardW, 0);
+                    c.MaximumSize = new Size(cardW, 0);
+                    if (c.Width != cardW) c.Width = cardW;
+                    if (c.Controls.Count > 0 && c.Controls[0] is TableLayoutPanel tbl)
+                    {
+                        foreach (Control child in tbl.Controls)
+                            child.MaximumSize = new Size(Math.Max(120, cardW - padH), 0);
+                    }
+                }
             }
+            finally
+            {
+                _content.ResumeLayout(true);
+            }
+        }
+        finally
+        {
+            _isResizingCards = false;
         }
     }
 
